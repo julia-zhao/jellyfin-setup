@@ -1,2 +1,2 @@
 iptables -I OUTPUT 1 -o eth0 -m addrtype ! --src-type LOCAL --limit-iface-out -j DROP
-iptables -I INPUT 1 -i eth0 -p tcp -m multiport --dports 8080,9696,8686,6767 ! -s 0.0.0.1/0.0.0.255 -j DROP
+iptables -I INPUT 1 -i eth0 -p tcp -m multiport --dports 8080,9696,8686,6767,8787 ! -s 0.0.0.1/0.0.0.255 -j DROP

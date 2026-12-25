@@ -15,6 +15,7 @@ import http.cookiejar
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import urllib.error
@@ -39,8 +40,12 @@ def read_env():
 ENV = read_env()
 USER = ENV["ADMIN_USER"]
 PASSWORD = ENV["ADMIN_PASSWORD"]
+# For the apps behind the VPN. Never give it to an app that the home network can reach.
+DOWNLOADS_PASSWORD = ENV["DOWNLOADS_PASSWORD"]
+# For qBittorrent and Bindery, which has to know it. Bindery must not get the one above.
+QBITTORRENT_PASSWORD = ENV["QBITTORRENT_PASSWORD"]
 CONFIG = Path(ENV["CONFIG_DIR"])
-# Off until vpn.env is filled in: all apps but Jellyfin and Seerr only run inside the VPN.
+# Off until vpn.env is filled in: every app that searches or downloads only runs inside the VPN.
 TORRENTS = "torrents" in ENV.get("COMPOSE_PROFILES", "").split(",")
 
 
@@ -121,14 +126,16 @@ def prepare():
     login = CONFIG / "gluetun/qbittorrent-login"
     login.parent.mkdir(parents=True, exist_ok=True)
     login.touch(mode=0o600)
-    login.write_text(urllib.parse.urlencode({"username": USER, "password": PASSWORD}))
+    login.write_text(urllib.parse.urlencode({"username": USER, "password": QBITTORRENT_PASSWORD}))
+
+    prepare_books()
 
     # qBittorrent otherwise makes up a password and only prints it in its log.
     conf = CONFIG / "qbittorrent/qBittorrent/qBittorrent.conf"
     if conf.exists():
         return
     salt = os.urandom(16)
-    digest = hashlib.pbkdf2_hmac("sha512", PASSWORD.encode(), salt, 100_000)
+    digest = hashlib.pbkdf2_hmac("sha512", QBITTORRENT_PASSWORD.encode(), salt, 100_000)
     encoded = ":".join(base64.b64encode(part).decode() for part in (salt, digest))
     conf.parent.mkdir(parents=True, exist_ok=True)
     conf.write_text(
@@ -145,6 +152,73 @@ def prepare():
     )
 
 
+# An empty Calibre library, from the Calibre-Web project itself.
+EMPTY_LIBRARY = "https://raw.githubusercontent.com/janeczku/calibre-web/0.6.28/library/metadata.db"
+EMPTY_LIBRARY_SHA256 = "fac2f7e37ef4bc0fb2955e9a3f612604707d4ef573af5c28bd7a8369339f4bd4"
+
+
+def calibre_web_hash(password):
+    """A password the way Calibre-Web stores it, so that it never gets the password."""
+    salt = os.urandom(12).hex()
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 600_000)
+    return f"pbkdf2:sha256:600000${salt}${digest.hex()}"
+
+
+def prepare_books():
+    # Read by calibre-web/prepare.py inside the container.
+    login = CONFIG / "calibre-web/setup-login.json"
+    login.parent.mkdir(parents=True, exist_ok=True)
+    login.touch(mode=0o600)
+    names = {
+        "admin": USER,
+        "admin_hash": calibre_web_hash(PASSWORD),
+        "viewer": ENV["VIEWER_USER"],
+        "viewer_hash": calibre_web_hash(ENV["VIEWER_PASSWORD"]),
+    }
+    login.write_text(json.dumps(names))
+
+    library = Path(ENV["DATA_DIR"]) / "media/books/metadata.db"
+    if library.exists():
+        return
+    if any(path.name != ".keep" for path in library.parent.iterdir()):
+        raise SetupError(
+            f"{library.parent} has files but no metadata.db, so it is not a Calibre library. "
+            "Restore metadata.db, or move the files elsewhere and add them in Calibre-Web."
+        )
+    try:
+        data = urllib.request.urlopen(EMPTY_LIBRARY, timeout=30).read()
+    except OSError as error:
+        raise SetupError(f"could not download the empty book library: {error}") from None
+    if hashlib.sha256(data).hexdigest() != EMPTY_LIBRARY_SHA256:
+        raise SetupError("the downloaded empty book library is not the expected file")
+    library.write_bytes(data)
+
+
+# --- Calibre-Web -------------------------------------------------------------
+
+
+def calibre_web_accepts_login():
+    books = Client(8083, media=True)
+    page = retry(lambda: books.get("/login"))
+    token = re.search(r'name="csrf_token" value="([^"]+)"', page)
+    form = {"username": USER, "password": PASSWORD, "csrf_token": token[1] if token else ""}
+    try:
+        return 'id="logout"' in books.post("/login", form=form)
+    except HttpError as error:
+        if error.status == 401:
+            return False
+        raise
+
+
+def setup_calibre_web():
+    if calibre_web_accepts_login():
+        return
+    # It takes the login from .env when it starts, so a changed one needs a restart.
+    subprocess.run(["docker", "compose", "restart", "calibre-web"], stderr=subprocess.DEVNULL, check=True)
+    if not calibre_web_accepts_login():
+        raise SetupError("Calibre-Web did not accept the admin login. See: docker compose logs calibre-web")
+
+
 # --- qBittorrent -------------------------------------------------------------
 
 
@@ -152,17 +226,27 @@ def setup_qbittorrent():
     qbit = Client(8080, "/api/v2")
     qbit.headers["Referer"] = qbit.origin
 
-    def log_in():
-        qbit.post("/auth/login", form={"username": USER, "password": PASSWORD})
-        qbit.get("/app/version")  # refused unless the login worked
+    def accepts(password):
+        # Not repeated when refused: qBittorrent bans an address after a few of those.
+        try:
+            qbit.post("/auth/login", form={"username": USER, "password": password})
+            qbit.get("/app/version")  # refused unless the login worked
+            return True
+        except HttpError as error:
+            if error.status in (401, 403):
+                return False
+            raise
 
-    try:
-        retry(log_in, 20)
-    except HttpError as error:
-        raise SetupError(
-            f"qBittorrent rejected the login in .env ({error}). If you changed the "
-            "password, change it in qBittorrent's own settings too."
-        ) from None
+    if not retry(lambda: accepts(QBITTORRENT_PASSWORD), 20):
+        # Earlier versions of this setup gave it the password of the other apps.
+        if not (accepts(DOWNLOADS_PASSWORD) or accepts(PASSWORD)):
+            raise SetupError(
+                "qBittorrent rejected the login in .env. If you changed QBITTORRENT_PASSWORD, "
+                "change it in qBittorrent's own settings too."
+            )
+        qbit.post("/app/setPreferences", form={"json": json.dumps({"web_ui_password": QBITTORRENT_PASSWORD})})
+        if not accepts(QBITTORRENT_PASSWORD):
+            raise SetupError("qBittorrent did not take the new password")
 
     # Bound to the VPN's own network interface, as a second lock besides the firewall.
     prefs = {
@@ -176,7 +260,7 @@ def setup_qbittorrent():
     if qbit.get("/app/preferences")["current_network_interface"] != "tun0":
         raise SetupError("qBittorrent did not accept being bound to the VPN interface")
     existing = qbit.get("/torrents/categories")
-    for category in ("movies", "tv", "music"):
+    for category in ("movies", "tv", "music", "books"):
         action = "editCategory" if category in existing else "createCategory"
         form = {"category": category, "savePath": f"/data/torrents/{category}"}
         if existing.get(category, {}).get("savePath") != form["savePath"]:
@@ -200,8 +284,8 @@ class Arr(Client):
             authenticationMethod="forms",
             authenticationRequired="enabled",
             username=USER,
-            password=PASSWORD,
-            passwordConfirmation=PASSWORD,
+            password=DOWNLOADS_PASSWORD,
+            passwordConfirmation=DOWNLOADS_PASSWORD,
         )
         self.put(f"/config/host/{host['id']}", host)
 
@@ -260,7 +344,7 @@ def setup_library_app(app, jellyfin_key):
             "host": "qbittorrent",
             "port": 8080,
             "username": USER,
-            "password": PASSWORD,
+            "password": QBITTORRENT_PASSWORD,
             category[app.folder]: app.folder,
         },
         enable=True,
@@ -325,7 +409,7 @@ def setup_bazarr():
     form = [
         ("settings-auth-type", "form"),
         ("settings-auth-username", USER),
-        ("settings-auth-password", PASSWORD),
+        ("settings-auth-password", DOWNLOADS_PASSWORD),
         ("settings-analytics-enabled", "false"),
         ("settings-general-use_sonarr", "true"),
         ("settings-sonarr-ip", "sonarr"),
@@ -373,10 +457,63 @@ def setup_bazarr():
     bazarr.post("/system/settings", form=form)
 
 
+# --- Bindery -----------------------------------------------------------------
+
+
+def setup_bindery():
+    bindery = Client(8787, "/api/v1", {"X-Api-Key": ENV["BINDERY_API_KEY"]})
+    login = {"username": USER, "password": QBITTORRENT_PASSWORD}
+    if retry(lambda: bindery.get("/auth/status"))["setupRequired"]:
+        bindery.post("/auth/setup", login)
+    try:
+        Client(8787, "/api/v1").post("/auth/login", login)
+    except HttpError as error:
+        if error.status != 401:
+            raise
+        # The password in .env was changed.
+        user = next((u for u in bindery.get("/auth/users") if u["username"] == USER), None)
+        if not user:
+            raise SetupError(f"Bindery has no user named {USER}") from None
+        bindery.put(f"/auth/users/{user['id']}/reset-password", {"password": QBITTORRENT_PASSWORD})
+
+    bindery.put("/setting/import.mode", {"value": "copy"})
+    # Calibre-Web takes new books from here.
+    bindery.put("/setting/cwa.ingest_path", {"value": "/cwa-book-ingest"})
+
+    def upsert(resource, item):
+        old = next((i for i in bindery.get(resource) if i["name"] == item["name"]), None)
+        saved = bindery.put(f"{resource}/{old['id']}", item) if old else bindery.post(resource, item)
+        path = f"{resource}/{saved['id']}"
+        test = bindery.post(f"{path}/test")
+        if isinstance(test, dict) and test.get("ok") is False:
+            raise SetupError(f"Bindery cannot use {item['name']}: {test.get('error')}")
+        return path
+
+    upsert(
+        "/downloadclient",
+        {
+            "name": "qBittorrent",
+            "type": "qbittorrent",
+            "host": "qbittorrent",
+            "port": 8080,
+            "username": USER,
+            "password": QBITTORRENT_PASSWORD,
+            "category": "books",
+            "enabled": True,
+        },
+    )
+    prowlarr = upsert(
+        "/prowlarr",
+        {"name": "Prowlarr", "url": "http://prowlarr:9696", "apiKey": PROWLARR.key, "enabled": True},
+    )
+    if PROWLARR.get("/indexer"):
+        bindery.post(f"{prowlarr}/sync")
+
+
 # --- Jellyfin ----------------------------------------------------------------
 
 
-CLIENT_ID = 'MediaBrowser Client="jellyfin-setup", Device="setup", DeviceId="jellyfin-setup", Version="1"'
+CLIENT_ID = 'MediaBrowser Client="home-media-server", Device="setup", DeviceId="home-media-server", Version="1"'
 
 
 def jellyfin_client():
@@ -419,7 +556,7 @@ def setup_jellyfin():
 
     jellyfin_login(jellyfin)
 
-    # For watching. The admin login can delete media and opens every app, so it
+    # For watching. The admin login can delete media, so it
     # should not be typed into TVs or cross the Wi-Fi. New users are not admins.
     viewer = ENV["VIEWER_USER"]
     if not any(u["Name"].lower() == viewer.lower() for u in jellyfin.get("/Users")):
@@ -551,30 +688,39 @@ def connect():
             run(app.name, setup_library_app, app, jellyfin_key)
         run("Prowlarr", setup_prowlarr)
         run("Bazarr", setup_bazarr)
+        run("Bindery", setup_bindery)
     run("Seerr", setup_seerr)
+    run("Calibre-Web", setup_calibre_web)
     if TORRENTS:
         report_health()
 
     print("\nDone. The logins are in .env:")
-    print("  VIEWER_USER and VIEWER_PASSWORD  for watching in Jellyfin and requesting in Seerr")
-    print("  ADMIN_USER and ADMIN_PASSWORD    for managing every app, on this computer\n")
+    print("  VIEWER_USER and VIEWER_PASSWORD  for watching, requesting and reading")
+    print("  ADMIN_USER and ADMIN_PASSWORD    for managing Jellyfin, Seerr and Calibre-Web, on this computer")
+    if TORRENTS:
+        print("  ADMIN_USER and QBITTORRENT_PASSWORD  for qBittorrent and Bindery, on this computer")
+        print("  ADMIN_USER and DOWNLOADS_PASSWORD  for all other apps, on this computer")
+    print()
     for name, port, purpose in (
         ("Jellyfin", 8096, "watch"),
         ("Seerr", 5055, "request movies and shows"),
+        ("Calibre-Web", 8083, "ebooks"),
         ("Prowlarr", 9696, "add your indexers here"),
         ("Sonarr", 8989, "shows"),
         ("Radarr", 7878, "movies"),
         ("Lidarr", 8686, "music"),
         ("Bazarr", 6767, "subtitles"),
+        ("Bindery", 8787, "find ebooks"),
         ("qBittorrent", 8080, "downloads"),
     ):
-        if TORRENTS or name in ("Jellyfin", "Seerr"):
+        if TORRENTS or name in ("Jellyfin", "Seerr", "Calibre-Web"):
             print(f"  {name:<12} http://localhost:{port}  {purpose}")
     lan = ENV["LAN_ADDRESS"]
     if ENV["MEDIA_BIND"] == "0.0.0.0" and lan != "localhost":
         print("\nOn your TV, phone and other devices at home:")
         print(f"  Jellyfin     http://{lan}:8096")
         print(f"  Seerr        http://{lan}:5055")
+        print(f"  Calibre-Web  http://{lan}:8083")
     for note in host.notes():
         print(f"\nNote: {note}")
     if TORRENTS and not PROWLARR.get("/indexer"):

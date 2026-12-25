@@ -6,7 +6,8 @@
 #   ./setup.sh --data-dir /mnt/e/media
 #   ./setup.sh --status             show what is installed; changes nothing
 #   ./setup.sh --update             update the apps now; undone if that breaks them
-#   ./setup.sh --save-logins        save both logins in 1Password
+#   ./setup.sh --save-logins        save the logins in 1Password
+#   ./setup.sh --kobo               sync the Kobo that is plugged in with Calibre-Web
 #   ./setup.sh --ignore-previous    set up even if the earlier library is missing
 set -euo pipefail
 
@@ -23,10 +24,11 @@ while (($#)); do
   case "$1" in
     --data-dir) [[ -n "${2:-}" ]] || die "--data-dir needs a path"; DATA_DIR_ARG="$2"; shift 2 ;;
     --status) exec python3 scripts/state.py status ;;
+    --kobo) exec python3 scripts/kobo.py ;;
     --save-logins) exec python3 scripts/save_logins.py ;;
     --update) shift; exec bash scripts/update.sh "$@" ;;
     --ignore-previous) IGNORE_PREVIOUS=true; shift ;;
-    -h|--help) sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,11s/^# \{0,1\}//p' "$0"; exit 0 ;;
     *) die "unknown option: $1 (see --help)" ;;
   esac
 done
@@ -140,20 +142,26 @@ write_env() {
   env_default DATA_DIR "$REPO_DIR/data"
   env_default CONFIG_DIR "$REPO_DIR/config"
   env_default ADMIN_USER admin
+  # Three admin passwords, so that a break-in to one group does not open the rest:
+  # for the apps the home network can reach (Jellyfin, Seerr, Calibre-Web), for
+  # those behind the VPN, and for qBittorrent and Bindery. Bindery has to know the
+  # password of qBittorrent, and is a younger app than the others.
   env_default ADMIN_PASSWORD "$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
+  env_default DOWNLOADS_PASSWORD "$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
+  env_default QBITTORRENT_PASSWORD "$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
   # The login for TVs and phones. It can watch and request, not manage.
   env_default VIEWER_USER viewer
   env_default VIEWER_PASSWORD "$(python3 -c 'import secrets; print(secrets.token_hex(5))')"
   env_default AUTO_UPDATE on
   env_default SUBTITLE_LANGUAGES en
-  # Jellyfin and Seerr are open to the home network; the admin apps are not.
+  # Jellyfin, Seerr and Calibre-Web are open to the home network; the admin apps are not.
   env_default MEDIA_BIND 0.0.0.0
   env_default ADMIN_BIND 127.0.0.1
   env_default TZ "$(cat /etc/timezone 2>/dev/null || readlink -f /etc/localtime | sed 's#.*/zoneinfo/##')"
   env_default PUID "$(id -u)"
   env_default PGID "$(id -g)"
   local app
-  for app in SONARR RADARR LIDARR PROWLARR SEERR; do
+  for app in SONARR RADARR LIDARR PROWLARR SEERR BINDERY; do
     env_default "${app}_API_KEY" "$(random_hex)"
   done
 
@@ -163,7 +171,7 @@ write_env() {
     env_set DATA_DIR "$(realpath -m -- "$DATA_DIR_ARG")"
   fi
 
-  # Every app but Jellyfin and Seerr runs inside the VPN or not at all. There is no
+  # Every app that searches or downloads runs inside the VPN or not at all. There is no
   # setting to change that.
   [[ -f vpn.env ]] || (umask 077; cp vpn.env.example vpn.env)
   chmod 600 vpn.env
@@ -184,8 +192,8 @@ make_folders() {
     mountpoint -q "${data:0:6}" || die "Windows drive ${data:0:6} is not mounted in WSL"
   fi
   # Created here because Docker would create them owned by root.
-  mkdir -p "$data"/{media,torrents}/{movies,tv,music} \
-    "$config"/{jellyfin,jellyfin-cache,seerr,gluetun,qbittorrent,prowlarr,sonarr,radarr,lidarr,bazarr}
+  mkdir -p "$data"/{media,torrents}/{movies,tv,music,books} "$data/media/books-bindery" \
+    "$config"/{jellyfin,jellyfin-cache,seerr,gluetun,qbittorrent,prowlarr,sonarr,radarr,lidarr,bazarr,calibre-web,bindery,books-ingest}
   # The apps leave files with keys in them readable to every user.
   chmod 700 "$config"
   # Jellyfin skips an empty library folder and ignores updates about it, so the
@@ -198,7 +206,7 @@ link_skill() {
   local agent_dir target
   for agent_dir in "$HOME/.claude" "$HOME/.codex"; do
     [[ -d "$agent_dir" ]] || continue
-    target="$agent_dir/skills/jellyfin-setup"
+    target="$agent_dir/skills/home-media-server"
     if [[ -e "$target" && ! -L "$target" ]]; then
       echo "Not a link, leaving it untouched: $target" >&2
       continue
@@ -225,9 +233,9 @@ link_skill
 python3 scripts/configure.py prepare
 
 step "Starting the apps (the first run downloads several GB and can take 10 minutes)"
-vpn_apps=(qbittorrent prowlarr sonarr radarr lidarr bazarr)
+vpn_apps=(qbittorrent prowlarr sonarr radarr lidarr bazarr bindery)
 app_container() {
-  docker ps -aq --filter label=com.docker.compose.project=jellyfin-setup \
+  docker ps -aq --filter label=com.docker.compose.project=home-media-server \
     --filter "label=com.docker.compose.service=$1"
 }
 # Compose leaves containers running when their profile is off, and does not notice

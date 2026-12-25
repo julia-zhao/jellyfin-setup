@@ -10,11 +10,11 @@ flowchart TB
     peers["Torrent peers"]
     vpn["VPN provider"]
     indexers["Indexers"]
-    sites["Film and show details,<br/>subtitles"]
+    sites["Film, show and book details,<br/>subtitles, Kobo store"]
   end
 
   subgraph lan["Home network"]
-    devices["TV, phone, other computers"]
+    devices["TV, phone, Kobo,<br/>other computers"]
   end
 
   subgraph pc["This computer"]
@@ -24,11 +24,13 @@ flowchart TB
       subgraph open["Open to the home network"]
         jellyfin["Jellyfin :8096"]
         seerr["Seerr :5055"]
+        books["Calibre-Web :8083<br/>on a network of its own"]
       end
 
       subgraph zone["VPN zone: gluetun's network and firewall. Open to this computer only"]
         arr["Sonarr :8989<br/>Radarr :7878<br/>Lidarr :8686"]
         bazarr["Bazarr :6767"]
+        bindery["Bindery :8787"]
         prowlarr["Prowlarr :9696"]
         qbit["qBittorrent :8080"]
         tunnel["gluetun"]
@@ -41,9 +43,11 @@ flowchart TB
   browser -->|"web pages only"| zone
   seerr -->|requests| arr
   arr -->|"new files"| jellyfin
+  bindery -->|"new books,<br/>through a shared folder"| books
   open -->|"normal connection"| sites
   arr --> tunnel
   bazarr --> tunnel
+  bindery --> tunnel
   prowlarr --> tunnel
   qbit --> tunnel
   tunnel ==>|"encrypted, the only way out"| vpn
@@ -54,19 +58,28 @@ flowchart TB
 
 | Boundary | What enforces it |
 | --- | --- |
-| Home network can reach only Jellyfin and Seerr | Port bindings: `MEDIA_BIND` is `0.0.0.0`, `ADMIN_BIND` is `127.0.0.1` |
+| Home network can reach only Jellyfin, Seerr and Calibre-Web | Port bindings: `MEDIA_BIND` is `0.0.0.0`, `ADMIN_BIND` is `127.0.0.1` |
 | Devices find Jellyfin by themselves | Port 7359 (UDP) answers with `LAN_ADDRESS`, which setup looks up on each run |
-| Every app needs a login | Setup sets the admin login from `.env` in each app. TVs and phones use a separate viewer login, which can only watch and request. |
-| Jellyfin and Seerr reach only Sonarr and Radarr in the VPN zone | A firewall rule, see below |
+| Every app needs a login | Setup sets an admin login from `.env` in each app. TVs and phones use a separate viewer login, which can only watch, request and read. A Kobo uses a key of its own, with the rights of the viewer. |
+| A break-in to an app open to the home network does not open the rest | Three admin passwords: `ADMIN_PASSWORD` for Jellyfin, Seerr and Calibre-Web, `QBITTORRENT_PASSWORD` for qBittorrent and Bindery, `DOWNLOADS_PASSWORD` for the rest of the VPN zone. Jellyfin, Seerr and Calibre-Web never get the last two, and Bindery never gets the last one. |
+| Jellyfin and Seerr reach only Sonarr and Radarr in the VPN zone | A firewall rule. Partly, see known limits |
+| Calibre-Web is apart from the other apps | It is alone in the Docker network `books`. It shares one folder with Bindery, for new books. Partly, see known limits |
+| Bindery, the youngest app, can do the least | It runs without any rights, cannot change its own container, and sees only the folders for books. Partly, see known limits |
 | A broken-into app stays in its container | Each container starts with few rights, cannot gain more, and cannot control Docker |
-| Nothing can contact a torrent site or peer outside the VPN | Every app but Jellyfin and Seerr has no network of its own, and gluetun's firewall blocks the rest (see below) |
+| Nothing can contact a torrent site or peer outside the VPN | Every app that searches or downloads has no network of its own, and gluetun's firewall blocks the rest (see below) |
 | Nothing is reachable from the internet | No router ports are opened, and there is no remote access. |
 
 Containers reach each other by service name, such as `http://radarr:7878`. The names of the apps in the VPN zone are aliases of gluetun.
 
-Jellyfin and Seerr share a Docker network with gluetun, because Seerr passes requests to Sonarr and Radarr, and those tell Jellyfin about new files. A firewall rule in `gluetun/post-rules.txt` keeps the two away from the other apps in the zone.
+Jellyfin and Seerr share a Docker network with gluetun, because Seerr passes requests to Sonarr and Radarr, and those tell Jellyfin about new files. A firewall rule in `gluetun/post-rules.txt` keeps the two away from the other apps in the zone on that network.
 
-**Known limits.** Jellyfin and Seerr can still reach other devices at home, such as the router, because Docker Desktop offers no lasting way to block that. Seerr holds the API keys of Sonarr and Radarr, which it needs to pass on requests. The connection to Jellyfin and Seerr is not encrypted, which is why the admin login should stay on this computer.
+**Known limits.** With Docker Desktop, any container can open the web pages of all apps through this computer's own ports (`host.docker.internal`), whichever network it is in. Those requests look like ones from your browser, so a firewall rule cannot tell them apart. What stops a broken-into app there is that every app asks for a login, and that the VPN zone has its own passwords. This does not give any app a way around the VPN.
+
+Jellyfin, Seerr and Calibre-Web can still reach other devices at home, such as the router, because Docker Desktop offers no lasting way to block that. Seerr holds the API keys of Sonarr and Radarr, which it needs to pass on requests, so a break-in to Seerr does reach those two. The connection to these three is not encrypted, which is why the admin login should stay on this computer.
+
+Bindery has to know the login of qBittorrent and the API key of Prowlarr. The apps in the VPN zone also share one network, so no firewall rule stands between them. A break-in to Bindery therefore reaches those two, and through Prowlarr possibly Sonarr, Radarr and Lidarr, but it stays behind the VPN.
+
+Calibre-Web opens each book that Bindery passes on, by itself. A harmful file made for a flaw in it would run there, in the container that is open to the home network.
 
 ## How a request flows
 
@@ -83,25 +96,51 @@ flowchart LR
   jellyfin -->|watch| you
 ```
 
+Books take their own way, starting in Bindery on this computer:
+
+```mermaid
+flowchart LR
+  you["You"] -->|"add a book"| bindery["Bindery"]
+  you -->|upload| books["Calibre-Web"]
+  bindery -->|search| prowlarr["Prowlarr"]
+  prowlarr -->|results| bindery
+  bindery -->|"best match"| qbit["qBittorrent"]
+  qbit -->|"finished file"| bindery
+  bindery -->|"copy, through books-ingest"| books
+  books -->|"sync over Wi-Fi"| kobo["Kobo"]
+```
+
 | Component | Role |
 | --- | --- |
 | Jellyfin | Plays the library |
 | Seerr | Request page. Signs in with Jellyfin accounts. |
 | Sonarr, Radarr, Lidarr | Pick, name and file shows, movies and music. Music is requested in Lidarr itself; Seerr does not handle it. |
-| Prowlarr | Holds the list of indexers. The three above search and fetch `.torrent` files through it, never directly. |
+| Prowlarr | Holds the list of indexers. Sonarr, Radarr, Lidarr and Bindery get their indexers from it. |
 | Bazarr | Finds subtitles for what Sonarr and Radarr have |
 | qBittorrent | Downloads |
-| gluetun | VPN connection and firewall for every app but Jellyfin and Seerr |
+| gluetun | VPN connection and firewall for every app that searches or downloads |
+| Bindery | Finds and downloads ebooks, and passes them to Calibre-Web. Seerr cannot request books. |
+| Calibre-Web | Holds the ebook library: read books, add your own, and send them to a Kobo. This is the variant Calibre-Web Automated, which adds what Bindery puts in a folder. |
+
+## Books and the Kobo
+
+A Kobo asks one address for its books and its store. `./setup.sh --kobo` replaces that address on a plugged-in Kobo with Calibre-Web's, including the key, and keeps a copy of the original settings on the device. After that it syncs over Wi-Fi, at home only.
+
+- **From Bindery.** Bindery copies each finished ebook into `books-ingest`. Calibre-Web adds it to the library within about a minute and removes it from there.
+- **Format.** Calibre-Web turns EPUB into Kobo's own format when the Kobo first asks for a book.
+- **Store.** Calibre-Web passes on whatever it does not know, so Kobo's store and library loans go through this computer. When the server is off, the Kobo cannot sync those either.
+- **Address.** The Kobo remembers `LAN_ADDRESS`. If that changes, `--kobo` has to be run again.
+- **Login.** The image comes with a well-known password. The container starts with `calibre-web/prepare.sh`, which replaces it before it starts anything else, every time. It gets our passwords only as hashes, not in a readable form. If it cannot, the website stays off.
 
 ## Torrents and the VPN
 
-Everything that searches, downloads or manages downloads runs in the VPN zone. So it does not matter what is set in those apps: an indexer added directly in Sonarr, Redirect in Prowlarr or a torrent site as a subtitle source still goes through the VPN. There is no setting to run them without it. Several things each stop a leak:
+Everything that searches for media, downloads or manages downloads runs in the VPN zone. So it does not matter what is set in those apps: an indexer added directly in Sonarr, Redirect in Prowlarr or a torrent site as a subtitle source still goes through the VPN. There is no setting to run them without it. Several things each stop a leak:
 
 1. **No own network.** The apps run with `network_mode: service:gluetun`, so they only have the network gluetun gives them. Name lookups go through the tunnel too.
 2. **Firewall.** gluetun drops all outgoing traffic except into the tunnel, to the VPN server, and to Jellyfin and Seerr. `docker-compose.yml` fixes the settings that could loosen it, so `vpn.env` cannot.
 3. **No leftovers.** When a tunnel collapses, connections that were open could carry on over the normal network. The first rule in `gluetun/post-rules.txt` drops them.
 4. **Bound to the tunnel.** qBittorrent itself is set to use only the tunnel's interface, `tun0`.
-5. **Off by default.** Until `vpn.env` is filled in, only Jellyfin and Seerr are started.
+5. **Off by default.** Until `vpn.env` is filled in, only Jellyfin, Seerr and Calibre-Web are started.
 6. **Tested on each setup and update.** Setup tries to get out of the VPN zone over the normal connection. If that works, it stops the apps in the zone.
 
 | If | Then |
@@ -110,25 +149,30 @@ Everything that searches, downloads or manages downloads runs in the VPN zone. S
 | The gluetun container restarts | The other apps in the zone have no network and show as unhealthy. `./setup.sh` repairs it. |
 | `vpn.env` is wrong | Setup stops with an error, and no app in the zone starts |
 
-**Listening port.** Proton hands out a port that lets more peers connect. gluetun runs `gluetun/port.sh` to pass it to qBittorrent, and again after each reconnect. The script then makes qBittorrent look for peers again, which it does not do by itself after a drop. It logs in with a file that setup writes. Sharing the network is not enough to control qBittorrent: only Sonarr, Radarr and Lidarr are also given its login.
+**Listening port.** Proton hands out a port that lets more peers connect. gluetun runs `gluetun/port.sh` to pass it to qBittorrent, and again after each reconnect. The script then makes qBittorrent look for peers again, which it does not do by itself after a drop. It logs in with a file that setup writes. Sharing the network is not enough to control qBittorrent: only Sonarr, Radarr, Lidarr and Bindery are also given its login.
 
 What the VPN does not cover:
 
-- Jellyfin and Seerr use the normal connection, for film and show details and posters. Neither searches or downloads: Seerr only tells Sonarr or Radarr which title is wanted, and everything after that happens in the VPN zone. Unlike in the zone, this rests on what the two apps do, not on a block. Do not add plugins to Jellyfin that search or download.
+- Jellyfin, Seerr and Calibre-Web use the normal connection, for film, show and book details, pictures and the Kobo store. None of them searches for media or downloads it: Seerr only tells Sonarr or Radarr which title is wanted, and everything after that happens in the VPN zone. Unlike in the zone, this rests on what the three apps do, not on a block. Do not add plugins to Jellyfin that search or download.
 - It hides the home IP address from peers and sites, but it is not complete anonymity. The VPN provider knows the home address and, usually, who pays.
 
 ## Files
 
 ```
 DATA_DIR                     mounted at /data
-├── torrents/{movies,tv,music}   downloads, written by qBittorrent
-└── media/{movies,tv,music}      library, read by Jellyfin
-CONFIG_DIR/<app>             each app's settings and database
+├── torrents/{movies,tv,music,books}   downloads, written by qBittorrent
+├── media/{movies,tv,music}            library, read by Jellyfin
+├── media/books                        Calibre library, managed by Calibre-Web
+└── media/books-bindery                Bindery's own copy of the books it found
+CONFIG_DIR/<app>                   each app's settings and database
+CONFIG_DIR/books-ingest            new books on their way from Bindery to Calibre-Web
 ```
 
-- **One folder for both.** Downloads and library share a drive, so a finished file is hardlinked: it appears in both places but is stored once, and seeding can go on.
+- **One folder for both.** Downloads and library share a drive, so a finished film, show or album is hardlinked: it appears in both places but is stored once, and seeding can go on. Ebooks are copied instead, as they are small and Calibre-Web changes its copy.
 - **`.keep` files.** Jellyfin skips an empty library folder and ignores updates about it. Without these, the first item in each library would only appear at the next scheduled scan.
 - **Library updates.** Folder watching does not work on Windows drives, so Sonarr, Radarr and Lidarr tell Jellyfin about new files. An item shows up after about a minute.
+- **`books-ingest` is with the settings,** not the media, because Calibre-Web watches that folder.
+- **Books.** `metadata.db` in `media/books` is the list of books, in the format of the Calibre program. Setup starts with an empty one from the Calibre-Web project, checked against a known checksum. Do not open the library in Calibre while Calibre-Web runs, as both write to that file.
 
 ## Setup
 
@@ -136,22 +180,22 @@ CONFIG_DIR/<app>             each app's settings and database
 
 1. It checks that every tool it calls is installed and recent enough, and installs missing ones where it can. Docker is started in step 3.
 2. `state.py guard` stops if a library or settings recorded earlier are missing, before anything changes.
-3. It starts Docker, fills in missing values in `.env`, and creates the folders.
+3. It starts Docker, fills in missing values in `.env`, and creates the folders and an empty book library.
 4. `docker compose up` starts the containers and waits until they are healthy.
 5. It checks that the VPN zone cannot use the normal connection.
-6. `configure.py connect` sets up logins, including the viewer login, and connections through each app's API.
+6. `configure.py connect` sets up the admin logins, the viewer login, and connections through each app's API.
 7. `state.py record` writes the setup file.
 8. `host.py schedule` turns the weekly update on, or off if `AUTO_UPDATE=off`.
 
 | File (none are in git) | Holds | If lost |
 | --- | --- | --- |
-| `.env` | Settings, login, API keys | Restore it, or start over with new app settings |
+| `.env` | Settings, logins, API keys | Restore it, or start over with new app settings |
 | `vpn.env` | VPN credentials | Fill it in again |
 | `.setup-state.json` | What was installed, where and when | Run `./setup.sh` |
 
-`./setup.sh --save-logins` can copy the two logins from `.env` to 1Password. It runs only when asked for, and the server never needs 1Password. The API keys and VPN key are not copied.
+`./setup.sh --save-logins` can copy the four logins from `.env` to 1Password. It runs only when asked for, and the server never needs 1Password. The API keys and VPN key are not copied.
 
-Back up `.env`, `vpn.env` and `CONFIG_DIR`. `backups/` only holds copies from before updates, on the same drive.
+Back up `.env`, `vpn.env`, `CONFIG_DIR` and `media/books`. `backups/` only holds copies from before updates, on the same drive.
 
 ## Updates
 

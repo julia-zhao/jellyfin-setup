@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Save the two logins from .env in 1Password (./setup.sh --save-logins).
+"""Save the four logins from .env in 1Password (./setup.sh --save-logins).
 
 It uses 1Password's command-line tool, which asks you to approve through the
 1Password app. In WSL that has to be the Windows version of the tool, because only
@@ -15,7 +15,12 @@ import sys
 import host
 from state import read_env
 
-TAG = "jellyfin-setup"
+TAG = "home-media-server"
+PASSWORDS = ("ADMIN_PASSWORD", "DOWNLOADS_PASSWORD", "QBITTORRENT_PASSWORD", "VIEWER_PASSWORD")
+# Jellyfin, Seerr, Calibre-Web. The other two groups have admin passwords of their own.
+MEDIA_PORTS = (8096, 5055, 8083)
+VPN_PORTS = (9696, 8989, 7878, 8686, 6767)
+QBITTORRENT_PORTS = (8080, 8787)  # and Bindery, which has to know the password of qBittorrent
 TURN_ON = """In the 1Password app, turn on Windows Hello under Settings > Security, and
 "Integrate with 1Password CLI" under Settings > Developer. Keep the app open and unlocked."""
 
@@ -71,7 +76,7 @@ def op(*arguments, item=None):
         sys.exit("Error: 1Password did not answer. Unlock its app, then try again and approve the request.")
     if result.returncode:
         reason = result.stderr.decode(errors="replace").strip()
-        for password in (ENV["ADMIN_PASSWORD"], ENV["VIEWER_PASSWORD"]):
+        for password in (ENV[name] for name in PASSWORDS):
             reason = reason.replace(password, "(hidden)")
         sys.exit(
             f"Error: 1Password refused: {reason.splitlines()[0] if reason else 'no reason given'}\n{TURN_ON}"
@@ -102,7 +107,7 @@ def save(item, update):
     if not update:
         print(f"  {title}: already there, left as it is")
         return
-    # Only the login itself is replaced, so notes and changes made in 1Password stay.
+    # Only the login and our own addresses are replaced, so what was added in 1Password stays.
     saved = op("item", "get", same[0]["id"])
     wanted = {field["id"]: field["value"] for field in item["fields"]}
     changed = False
@@ -110,27 +115,45 @@ def save(item, update):
         if field["id"] in wanted and field.get("value") != wanted[field["id"]]:
             field["value"] = wanted[field["id"]]
             changed = True
+    # An address under the wrong login would offer that password to the wrong app.
+    ours = {f"http://localhost:{port}" for port in MEDIA_PORTS + VPN_PORTS + QBITTORRENT_PORTS}
+    urls = item["urls"] + [u for u in saved.get("urls", []) if u["href"] not in ours]
+    if [u["href"] for u in urls] != [u["href"] for u in saved.get("urls", [])]:
+        saved["urls"] = [{**u, "primary": n == 0} for n, u in enumerate(urls)]
+        changed = True
     if changed:
         op("item", "edit", same[0]["id"], item=saved)
+        now = op("item", "get", same[0]["id"])
+        if {u["href"] for u in now.get("urls", [])} != {u["href"] for u in urls}:
+            print(f"  {title}: 1Password kept old addresses. Remove the ones that belong to another login.")
     print(f"  {title}: {'updated' if changed else 'already up to date'}")
 
 
 if __name__ == "__main__":
     ENV = read_env()
-    if "VIEWER_PASSWORD" not in ENV:
-        sys.exit("Error: there are no logins yet. Run ./setup.sh first.")
+    if any(name not in ENV for name in PASSWORDS):
+        sys.exit("Error: some logins are missing. Run ./setup.sh first.")
     TOOL = find_tool() or install_tool()
     lan = ENV["LAN_ADDRESS"]
     print("Saving to 1Password. Approve the request if it shows one.")
-    ports = (8096, 5055, 9696, 8989, 7878, 8686, 6767, 8080)
     admin = login(
         "Home server (admin)", ENV["ADMIN_USER"], ENV["ADMIN_PASSWORD"],
-        [f"http://localhost:{port}" for port in ports],
+        [f"http://localhost:{port}" for port in MEDIA_PORTS],
+    )  # fmt: skip
+    downloads = login(
+        "Home server (downloads admin)", ENV["ADMIN_USER"], ENV["DOWNLOADS_PASSWORD"],
+        [f"http://localhost:{port}" for port in VPN_PORTS],
+    )  # fmt: skip
+    qbittorrent = login(
+        "Home server (qBittorrent and Bindery)", ENV["ADMIN_USER"], ENV["QBITTORRENT_PASSWORD"],
+        [f"http://localhost:{port}" for port in QBITTORRENT_PORTS],
     )  # fmt: skip
     viewer = login(
         "Home server (viewer)", ENV["VIEWER_USER"], ENV["VIEWER_PASSWORD"],
-        [f"http://{lan}:8096", f"http://{lan}:5055"],
+        [f"http://{lan}:8096", f"http://{lan}:5055", f"http://{lan}:8083"],
     )  # fmt: skip
     save(admin, update=True)
+    save(downloads, update=True)
+    save(qbittorrent, update=True)
     # .env only holds the first viewer password. It may have been changed in Jellyfin.
     save(viewer, update=False)

@@ -112,7 +112,7 @@ $trigger = New-ScheduledTaskTrigger -Daily -At 5am
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries `
   -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 3)
 Register-ScheduledTask -TaskName '{task}' -Action $action -Trigger $trigger -Settings $settings `
-  -Description 'Updates the Jellyfin server apps once a week. Made by jellyfin-setup.' -Force | Out-Null
+  -Description 'Updates the Jellyfin server apps once a week. Made by home-media-server.' -Force | Out-Null
 """
 
 SYSTEMD_UNITS = {
@@ -162,7 +162,7 @@ def schedule(enabled):
             )
         return succeeds(["powershell.exe", "-NoProfile", "-Command", command])
 
-    timer = "jellyfin-setup-update.timer"
+    timer = "home-media-server-update.timer"
     folder = Path.home() / ".config/systemd/user"
     if not enabled:
         if (folder / timer).exists():
@@ -170,7 +170,7 @@ def schedule(enabled):
         return True
     folder.mkdir(parents=True, exist_ok=True)
     for kind, text in SYSTEMD_UNITS.items():
-        unit = folder / f"jellyfin-setup-update.{kind}"
+        unit = folder / f"home-media-server-update.{kind}"
         unit.write_text(text.replace("{script}", str(script).replace("%", "%%")))
     # Lingering lets it run while nobody is logged in.
     return (

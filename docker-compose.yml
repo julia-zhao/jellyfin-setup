@@ -4,7 +4,7 @@
 # Sonarr, Radarr and Lidarr mount the whole DATA_DIR at /data, so finished
 # downloads are hardlinked into the library instead of copied.
 
-name: jellyfin-setup
+name: home-media-server
 
 x-common: &common
   restart: unless-stopped
@@ -26,7 +26,7 @@ x-vpn-zone: &vpn-zone
       condition: service_healthy
   # These images start as root, switch to PUID, and need only this much to do so.
   cap_drop: [ALL]
-  cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID, SETUID]
+  cap_add: &lsio-rights [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID, SETUID]
 
 x-lsio-env: &lsio-env
   PUID: ${PUID}
@@ -40,6 +40,10 @@ x-healthcheck: &healthcheck
   retries: 30
   # The first start creates the databases, which can take minutes on a slow disk.
   start_period: 10m
+
+networks:
+  default:
+  books:
 
 services:
   jellyfin:
@@ -78,6 +82,33 @@ services:
       <<: *healthcheck
       test: wget -qO /dev/null http://localhost:5055/api/v1/status || exit 1
 
+  calibre-web:
+    <<: *common
+    # Calibre-Web with a folder that it adds new books from.
+    image: crocodilestick/calibre-web-automated:latest
+    cap_drop: [ALL]
+    cap_add: *lsio-rights
+    environment:
+      <<: *lsio-env
+      # The library can be on a Windows drive, where SQLite's faster mode is not safe.
+      NETWORK_SHARE_MODE: "true"
+    ports:
+      - ${MEDIA_BIND}:8083:8083
+    # It has nothing to do with the other apps, so it does not share their network.
+    networks: [books]
+    # Sets our logins, then starts the image's own command.
+    entrypoint: [/bin/sh, /setup/prepare.sh]
+    volumes:
+      - ${CONFIG_DIR}/calibre-web:/config
+      - ${DATA_DIR}/media/books:/calibre-library
+      # Bindery puts new books here. They are gone from it once they are added.
+      - ${CONFIG_DIR}/books-ingest:/cwa-book-ingest
+      - ./calibre-web/prepare.sh:/setup/prepare.sh:ro
+      - ./calibre-web/prepare.py:/setup/prepare.py:ro
+    healthcheck:
+      <<: *healthcheck
+      test: curl -fso /dev/null http://localhost:8083/login || exit 1
+
   # The VPN zone starts here. setup.sh turns the "torrents" profile on once vpn.env
   # is filled in; until then neither gluetun nor any app below it starts.
   gluetun:
@@ -115,11 +146,12 @@ services:
       - ${ADMIN_BIND}:7878:7878
       - ${ADMIN_BIND}:8686:8686
       - ${ADMIN_BIND}:6767:6767
+      - ${ADMIN_BIND}:8787:8787
     networks:
       # Only one network: post-rules.txt relies on the normal connection being eth0.
       default:
         # The apps in the VPN zone are reached by these names.
-        aliases: [qbittorrent, prowlarr, sonarr, radarr, lidarr, bazarr]
+        aliases: [qbittorrent, prowlarr, sonarr, radarr, lidarr, bazarr, bindery]
     healthcheck:
       interval: 10s
       timeout: 10s
@@ -212,3 +244,30 @@ services:
       <<: *healthcheck
       retries: 3
       test: test -e /sys/class/net/tun0 && curl -so /dev/null http://localhost:6767 || exit 1
+
+  # The youngest app here, so it gets the least: no rights, a container it cannot
+  # change, and only the folders for books.
+  bindery:
+    <<: [*common, *vpn-zone]
+    image: ghcr.io/vavallee/bindery:latest
+    user: ${PUID}:${PGID}
+    cap_add: []
+    read_only: true
+    tmpfs: /tmp
+    environment:
+      TZ: ${TZ}
+      BINDERY_API_KEY: ${BINDERY_API_KEY}
+      BINDERY_TELEMETRY_DISABLED: "true"
+      BINDERY_LIBRARY_DIR: /books
+      BINDERY_DOWNLOAD_DIR: /data/torrents/books
+    volumes:
+      - ${CONFIG_DIR}/bindery:/config
+      - ${DATA_DIR}/torrents/books:/data/torrents/books
+      - ${DATA_DIR}/media/books-bindery:/books
+      # What it puts here, Calibre-Web moves into its own library.
+      - ${CONFIG_DIR}/books-ingest:/cwa-book-ingest
+    # Its image has no shell, so unlike above this cannot check for the tunnel.
+    healthcheck:
+      <<: *healthcheck
+      retries: 3
+      test: [CMD, /bindery, healthcheck]

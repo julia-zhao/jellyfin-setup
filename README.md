@@ -1,6 +1,6 @@
-# jellyfin-setup
+# Home media server
 
-A home media server in one command. You request a movie or show, and it is found, downloaded, given subtitles and added to Jellyfin.
+A home media server in one command. You request a movie or show, and it is found, downloaded, given subtitles and added to Jellyfin. Ebooks get the same treatment, with a library that can sync to a Kobo.
 
 ```sh
 ./setup.sh
@@ -14,8 +14,13 @@ It needs Linux, or Windows with WSL 2 and [Docker Desktop](https://docs.docker.c
 
 ## After setup
 
-1. Find your logins in `.env`. Use `VIEWER_USER` and `VIEWER_PASSWORD` on TVs and phones: they can watch in Jellyfin and make requests in Seerr. Use `ADMIN_USER` and `ADMIN_PASSWORD` only on this computer, to manage the apps.
-2. Follow the steps in `vpn.env` to add your Proton VPN key, then run `./setup.sh` again. Until you do, only Jellyfin and Seerr run. It needs a paid Proton plan. Other providers work too.
+1. Find your logins in `.env`. Use `VIEWER_USER` and `VIEWER_PASSWORD` on TVs and phones: they can watch in Jellyfin, make requests in Seerr, and read in Calibre-Web. Use the admin logins only on this computer. All have the name in `ADMIN_USER`:
+   - `ADMIN_PASSWORD` manages Jellyfin, Seerr and Calibre-Web.
+   - `QBITTORRENT_PASSWORD` opens qBittorrent and Bindery.
+   - `DOWNLOADS_PASSWORD` opens all the other apps.
+
+   They are separate so that a break-in to one group does not open the rest.
+2. Follow the steps in `vpn.env` to add your Proton VPN key, then run `./setup.sh` again. Until you do, only Jellyfin, Seerr and Calibre-Web run. It needs a paid Proton plan. Other providers work too.
 3. Add at least one indexer in Prowlarr (Indexers > Add Indexer). Nothing can be found until you do. The other apps get it automatically.
 4. Request something in Seerr. Requests made with the viewer login wait until you approve them there as admin.
 
@@ -23,6 +28,8 @@ It needs Linux, or Windows with WSL 2 and [Docker Desktop](https://docs.docker.c
 | --- | --- | --- |
 | Jellyfin | http://localhost:8096 | Watching |
 | Seerr | http://localhost:5055 | Requesting movies and shows |
+| Calibre-Web | http://localhost:8083 | Reading ebooks |
+| Bindery | http://localhost:8787 | Finding ebooks |
 | Prowlarr | http://localhost:9696 | Indexers (where to search) |
 | Sonarr | http://localhost:8989 | Shows |
 | Radarr | http://localhost:7878 | Movies |
@@ -30,11 +37,11 @@ It needs Linux, or Windows with WSL 2 and [Docker Desktop](https://docs.docker.c
 | Bazarr | http://localhost:6767 | Subtitles |
 | qBittorrent | http://localhost:8080 | Downloads |
 
-The rest of your home only reaches Jellyfin and Seerr. The other apps only open on this computer, and nothing is open to the internet.
+The rest of your home only reaches Jellyfin, Seerr and Calibre-Web. The other apps only open on this computer, and nothing is open to the internet.
 
 ## On your TV, phone and other devices
 
-Install the Jellyfin app. It should find the server by itself; if not, type the address that `./setup.sh --status` shows, such as `http://192.168.1.20:8096`. Seerr opens in any browser at the same address with `:5055`.
+Install the Jellyfin app. It should find the server by itself; if not, type the address that `./setup.sh --status` shows, such as `http://192.168.1.20:8096`. Seerr opens in any browser at the same address with `:5055`, and Calibre-Web with `:8083`.
 
 To keep it reliable:
 
@@ -43,9 +50,21 @@ To keep it reliable:
 - **Reserve the computer's address** in your router's settings, so that it stays the same. If it changes, run `./setup.sh` again.
 - **Proton VPN app on the same computer:** the server does not need it, as it has its own connection. If you use it anyway, turn on "Allow LAN connections" in its settings, or other devices may lose the server.
 
+## Ebooks and your Kobo
+
+To get a book, add it in Bindery on this computer. It is searched for and downloaded, then shows up in Calibre-Web. Add single books: adding an author gets everything they wrote. Books you already have go straight into Calibre-Web, with the admin login and the upload button.
+
+To have them appear on a Kobo by themselves:
+
+1. Plug the Kobo in with a USB cable and tap **Connect** on its screen.
+2. Run `./setup.sh --kobo`.
+3. Eject the Kobo, connect it to your home Wi-Fi, and tap **Sync**.
+
+Kobo's store and library loans are passed on, but only sync while the server is on and you are at home. If the computer's address changes, repeat the steps. To undo it, put back `Kobo eReader.conf.before-calibre-web`, which is next to `Kobo eReader.conf` in the hidden folder `.kobo/Kobo` on the device.
+
 ## Save the logins in 1Password
 
-`./setup.sh --save-logins` saves both logins to your personal vault, and updates the admin one if you change it later. It needs the 1Password app with "Integrate with 1Password CLI" turned on under Settings > Developer. On Windows it installs 1Password's command-line tool if that is missing. The passwords are not shown on screen.
+`./setup.sh --save-logins` saves the four logins to your personal vault, and updates the admin ones if you change them later. It needs the 1Password app with "Integrate with 1Password CLI" turned on under Settings > Developer. On Windows it installs 1Password's command-line tool if that is missing. The passwords are not shown on screen.
 
 ## Updates
 
@@ -67,10 +86,10 @@ Edit `.env`, then run `./setup.sh` again.
 | `AUTO_UPDATE` | `off` stops the weekly update |
 | `ADMIN_BIND` | `0.0.0.0` opens the admin apps to your network |
 
-VPN details go in `vpn.env`. Every app except Jellyfin and Seerr only ever runs through the VPN: if it drops, so does their connection. No setting in an app can get around that.
+VPN details go in `vpn.env`. Every app that searches or downloads only ever runs through the VPN: if it drops, so does their connection. No setting in an app can get around that.
 
 How it all fits together: [docs/design.md](docs/design.md).
 
 ## Claude skill
 
-`setup.sh` links `skills/setup` into Claude Code (and Codex) as `jellyfin-setup`. Use `/jellyfin-setup` to install, check, change or repair the server.
+`setup.sh` links `skills/setup` into Claude Code (and Codex) as `home-media-server`. Use `/home-media-server` to install, check, change or repair the server.

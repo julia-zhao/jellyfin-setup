@@ -23,7 +23,7 @@ import host
 REPO = Path(__file__).resolve().parent.parent
 STATE_FILE = REPO / ".setup-state.json"
 ENV_FILE = REPO / ".env"
-LIBRARIES = ("movies", "tv", "music")
+LIBRARIES = ("movies", "tv", "music", "books")
 
 
 def read_env():
@@ -48,10 +48,10 @@ def read_state():
 
 
 def files_in(folder):
-    """Sizes of the real files in a folder, without the .keep placeholders."""
+    """Sizes of the real files in a folder, without what setup puts in an empty one."""
     for parent, _, names in os.walk(folder):
         for name in names:
-            if name != ".keep":
+            if name not in (".keep", "metadata.db"):
                 try:
                     yield os.lstat(os.path.join(parent, name)).st_size
                 except OSError:
@@ -83,7 +83,7 @@ def size(total):
 def running_services():
     """Service name -> docker's status text, or None when Docker is not reachable."""
     command = [
-        "docker", "ps", "--filter", "label=com.docker.compose.project=jellyfin-setup",
+        "docker", "ps", "--filter", "label=com.docker.compose.project=home-media-server",
         "--format", '{{.Label "com.docker.compose.service"}}|{{.Status}}',
     ]  # fmt: skip
     try:
@@ -96,7 +96,7 @@ def running_services():
 
 
 def outside_vpn():
-    """Running apps, other than Jellyfin and Seerr, that do not use gluetun's network."""
+    """Running apps that should use gluetun's network but do not."""
 
     def docker(*arguments):
         result = subprocess.run(
@@ -104,14 +104,14 @@ def outside_vpn():
         )
         return result.stdout.decode().splitlines()
 
-    containers = docker("ps", "-q", "--filter", "label=com.docker.compose.project=jellyfin-setup")
+    containers = docker("ps", "-q", "--filter", "label=com.docker.compose.project=home-media-server")
     details = '{{index .Config.Labels "com.docker.compose.service"}} {{.Id}} {{.HostConfig.NetworkMode}}'
     apps = [line.split() for line in docker("inspect", "-f", details, *containers)]
     allowed = {f"container:{identifier}" for service, identifier, _ in apps if service == "gluetun"}
     return [
         service
         for service, _, network in apps
-        if service not in ("jellyfin", "seerr", "gluetun") and network not in allowed
+        if service not in ("jellyfin", "seerr", "calibre-web", "gluetun") and network not in allowed
     ]
 
 
@@ -174,7 +174,7 @@ def status():
             elif "unhealthy" in running[service] or "Restarting" in running[service]:
                 problems.append(f"{service}: {running[service]}")
         for service in outside_vpn() if running else ():
-            problems.append(f"{service} is running outside the VPN. Stop it: docker stop jellyfin-setup-{service}-1")
+            problems.append(f"{service} is running outside the VPN. Stop it: docker stop home-media-server-{service}-1")
 
     update = state.get("last_update")
     automatic = env.get("AUTO_UPDATE") != "off"
@@ -190,7 +190,10 @@ def status():
 
     lan = host.address()
     if env and env.get("MEDIA_BIND") == "0.0.0.0" and lan != "localhost":
-        lines.append(f"On other devices at home: http://{lan}:8096 (Jellyfin), http://{lan}:5055 (Seerr)")
+        lines.append(
+            f"On other devices at home: http://{lan}:8096 (Jellyfin), "
+            f"http://{lan}:5055 (Seerr), http://{lan}:8083 (Calibre-Web)"
+        )
         if running and "jellyfin" in running and not host.answers(f"http://{lan}:8096/health"):
             problems.append(f"Jellyfin does not answer at this computer's home address, {lan}")
         if env.get("LAN_ADDRESS") not in (None, lan):
@@ -200,9 +203,9 @@ def status():
     print("Status: needs attention" if problems else "Status: installed")
     print(f"Installed: {state.get('installed_at')}   Last setup: {state.get('last_setup_at')}")
     if state.get("downloads_enabled"):
-        print("Downloads: on. Every app but Jellyfin and Seerr runs behind the VPN")
+        print("Downloads: on. Every app that searches or downloads runs behind the VPN")
     else:
-        print("Downloads: off, and only Jellyfin and Seerr run, until vpn.env is filled in and ./setup.sh is run")
+        print("Downloads: off, and only Jellyfin, Seerr and Calibre-Web run, until vpn.env is filled in and ./setup.sh is run")
     print(f"App settings: {config_dir}")
     print(f"Media: {data_dir}")
     for line in lines:

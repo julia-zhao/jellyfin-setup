@@ -24,7 +24,7 @@ It needs Linux, or Windows with WSL 2 and [Docker Desktop](https://docs.docker.c
 3. Add at least one indexer in Prowlarr (Indexers > Add Indexer). Nothing can be found until you do. The other apps get it automatically.
 4. Request something in Seerr. Requests made with the viewer login wait until you approve them there as admin.
 
-On this computer, **http://localhost** is a start page with links to all apps:
+On this computer, **http://localhost** is a start page with links to all apps. It also shows if something needs attention, such as a failed backup, checked once a day:
 
 | App | Address | For |
 | --- | --- | --- |

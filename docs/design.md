@@ -88,7 +88,7 @@ Green is behind the VPN, blue is open to the home network, yellow is remote acce
 | --- | --- |
 | Home network can reach only Jellyfin, Seerr and Calibre-Web | Port bindings: `MEDIA_BIND` is `0.0.0.0`, `ADMIN_BIND` is `127.0.0.1` |
 | Devices find Jellyfin by themselves | Port 7359 (UDP) answers with `LAN_ADDRESS`, which setup looks up on each run |
-| Every app needs a login, except the start page | Homepage has none, so it only opens on this computer and holds no password or key. In the others, setup sets an admin login from `.env`. TVs and phones use a separate viewer login, which can only watch, request and read. A Kobo uses a key of its own, with the rights of the viewer. |
+| Every app needs a login, except the start page | Homepage has none, so it only opens on this computer and holds no password or key, nor the text of an error. In the others, setup sets an admin login from `.env`. TVs and phones use a separate viewer login, which can only watch, request and read. A Kobo uses a key of its own, with the rights of the viewer. |
 | A break-in to an app open to the home network does not open the rest | Three admin passwords: `ADMIN_PASSWORD` for Jellyfin, Seerr and Calibre-Web, `QBITTORRENT_PASSWORD` for qBittorrent and Bindery, `DOWNLOADS_PASSWORD` for the rest of the VPN zone. Jellyfin, Seerr and Calibre-Web never get the last two, and Bindery never gets the last one. |
 | Jellyfin and Seerr reach only Sonarr and Radarr in the VPN zone | A firewall rule. Partly, see known limits |
 | The start page is apart from the other apps | It is alone in the Docker network `homepage`. Partly, see known limits |
@@ -161,7 +161,7 @@ flowchart LR
 | Prowlarr | Holds the list of indexers. Sonarr, Radarr, Lidarr and Bindery get their indexers from it. |
 | Bazarr | Finds subtitles for what Sonarr and Radarr have |
 | qBittorrent | Downloads |
-| Homepage | Start page with links to the apps. On Docker Desktop it also shows whether each one answers. |
+| Homepage | Start page with links to the apps, and the health of the server. On Docker Desktop it also shows whether each app answers. |
 | gluetun | VPN connection and firewall for every app that searches or downloads |
 | Bindery | Finds and downloads ebooks, and passes them to Calibre-Web. Seerr cannot request books. |
 | Calibre-Web | Holds the ebook library: read books, add your own, and send them to a Kobo. This is the variant Calibre-Web Automated, which adds what Bindery puts in a folder. |
@@ -227,7 +227,7 @@ DATA_DIR                     mounted at /data
 ├── media/books                        Calibre library, managed by Calibre-Web
 └── media/books-bindery                Bindery's own copy of the books it found
 CONFIG_DIR/<app>                   each app's settings and database
-CONFIG_DIR/homepage                the start page: services.yaml is rewritten by setup, the rest is yours
+CONFIG_DIR/homepage                the start page: services.yaml is rewritten by the scripts, the rest is yours
 CONFIG_DIR/books-ingest            new books on their way from Bindery to Calibre-Web
 ```
 
@@ -247,7 +247,7 @@ CONFIG_DIR/books-ingest            new books on their way from Bindery to Calibr
 4. `docker compose up` starts the containers and waits until they are healthy.
 5. It checks that the VPN zone cannot use the normal connection.
 6. `configure.py connect` sets up the admin logins, the viewer login, and connections through each app's API.
-7. `state.py record` writes the setup file.
+7. `state.py record` writes the setup file, and `health.py` the health cards on the start page.
 8. `host.py schedule` turns the daily check on, or off if neither updates, backups nor an end of remote access need it.
 
 | File (none are in git) | Holds | If lost |
@@ -288,7 +288,9 @@ CONFIG_DIR/books-ingest            new books on their way from Bindery to Calibr
 
 The same check makes the weekly backup and cleans up after remote access with an end date, so for these the schedule also runs with `AUTO_UPDATE=off`.
 
-It runs on the host because a container doing this would need control over Docker, and with that over the whole computer. Updates to this repo and to Docker itself are not included.
+**Health on the start page.** `scripts/health.py` writes four cards into Homepage's own settings: apps and VPN, backup, updates and drive space. So Homepage itself needs no access to anything. They are written after setup, updates, backups and `--status`, and at the end of each daily check. The first card has the date, because they do not change in between: only the dots next to the apps are live. Nothing is sent to anyone, so a problem is only seen by who opens the page.
+
+The daily check runs on the host because a container doing this would need control over Docker, and with that over the whole computer. Updates to this repo and to Docker itself are not included.
 
 ## Choices worth knowing
 

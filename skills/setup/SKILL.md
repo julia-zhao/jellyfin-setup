@@ -34,6 +34,7 @@ The user settled these. Follow them in every change, and ask before going agains
 - `docker-compose.yml`: all services. gluetun (the VPN) and every app but Jellyfin, Seerr, Calibre-Web, Homepage and Tailscale are in the `torrents` profile, which setup turns on through `COMPOSE_PROFILES` in `.env` once `vpn.env` is filled in.
 - `docs/design.md`: how the parts fit together, with a network diagram. Read it before changing the structure.
 - `scripts/backup.py`: the encrypted backup to Google Drive, behind `./setup.sh --backup`, `--backup off` and `--restore`. `scripts/configure_env.py` changes lines in `.env`.
+- `scripts/health.py`: writes the "Server health" cards on the start page. They hold only names, dates and free space, never the text of an error.
 - `scripts/save_logins.py`: saves the four logins and what the backup needs in 1Password, behind `./setup.sh --save-logins`. Only runs when asked for.
 - `scripts/host.py`: finds this computer's home address and things that take the server offline, such as sleep. Also makes the update schedule: a Windows scheduled task in WSL, a systemd user timer on Linux.
 - `gluetun/`: two extra firewall rules, and the script that passes Proton's port to qBittorrent.
@@ -47,7 +48,7 @@ The user settled these. Follow them in every change, and ask before going agains
 ## Setup
 
 1. Find the repo with `readlink -f` on this skill's folder; do not assume its location. On Windows, work inside WSL.
-2. Run `./setup.sh --status`. It compares the setup file with what is on disk and running, and changes nothing. Act on its first line:
+2. Run `./setup.sh --status`. It compares the setup file with what is on disk and running, and changes nothing but the health cards on the start page. Act on its first line:
    - **`Status: not installed`**: continue with step 3.
    - **`Status: installed`**: tell the user when it was installed, where media lives and how many files are there. Do not install again or ask the setup questions; ask what they want to do (check, update, move media, change a setting). If the library has 0 files, offer to choose another location now, while there is nothing to move. If it says `Downloads: off`, offer step 4.
    - **`Status: needs attention`**: explain each `Problem:` line. If services are stopped, a setting is not applied or the home address changed, run `./setup.sh`. If an app runs outside the VPN, stop it at once with the command in the line, then find out why. If the last update failed, read `update.log`. If the media folder, app settings or `.env` is missing, do not run setup: have the user reconnect the drive or restore the files first.

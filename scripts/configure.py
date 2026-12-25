@@ -23,6 +23,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import health
 import host
 
 REPO = Path(__file__).resolve().parent.parent
@@ -160,11 +161,17 @@ def prepare_homepage():
         + json.dumps(groups, indent=2) + "\n"
     )  # fmt: skip
     # The rest is only a start, and changes to it stay.
+    manage = "  Manage:\n    style: row\n    columns: 4\n"
+    row = f"  {health.GROUP}:\n    style: row\n    columns: 4\n"
+    settings = folder / "settings.yaml"
+    # One made before the health cards existed.
+    if settings.exists() and settings.read_text().endswith(manage):
+        settings.write_text(settings.read_text() + row)
     for name, text in {
         "settings.yaml": "title: Home media server\nheaderStyle: clean\nstatusStyle: dot\n"
         "hideVersion: true\ndisableUpdateCheck: true\n"
         "layout:\n  Watch and read:\n    style: row\n    columns: 3\n"
-        "  Manage:\n    style: row\n    columns: 4\n",
+        + manage + row,
         "widgets.yaml": "- datetime:\n    format:\n      dateStyle: full\n      timeStyle: short\n",
         "bookmarks.yaml": "# https://gethomepage.dev/configs/bookmarks/\n",
         "docker.yaml": "", "kubernetes.yaml": "", "proxmox.yaml": "", "custom.css": "", "custom.js": "",

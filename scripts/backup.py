@@ -19,6 +19,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import configure_env
+import health
 import host
 from state import ENV_FILE, REPO, age, read_env, read_state, write_state
 
@@ -240,6 +241,7 @@ def on():
     run()
     configure_env.write(BACKUP="on")
     update_schedule()
+    health.refresh()
     print("From now on this happens every week.")
     print("\nWithout BACKUP_PASSWORD from .env, nobody can open the backup, and it cannot be reset.")
     print("A new computer also needs the Google client ID and secret.")
@@ -249,6 +251,7 @@ def on():
 def off():
     configure_env.write(BACKUP="off")
     update_schedule()
+    health.refresh()
     print("The weekly backup is off. The last one stays in Google Drive.")
 
 

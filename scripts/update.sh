@@ -19,6 +19,11 @@ if [[ -z "${SETUP_LOCKED:-}" ]]; then
   code=0
   SETUP_LOCKED=1 flock -n -o -E 75 .setup.lock bash scripts/update.sh "$@" || code=$?
   ((code != 75)) || echo "Setup or an update is already running." >&2
+  if [[ "$SCHEDULED" == true ]]; then
+    # After sleep, the VPN and the apps need a moment before they count as down.
+    sleep 120
+  fi
+  python3 scripts/health.py || true
   exit "$code"
 fi
 (umask 077; touch update.log)

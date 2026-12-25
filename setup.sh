@@ -4,7 +4,7 @@
 #
 #   ./setup.sh                      use the defaults, or what .env already says
 #   ./setup.sh --data-dir /mnt/e/media
-#   ./setup.sh --status             show what is installed; changes nothing
+#   ./setup.sh --status             show what is installed and what needs attention
 #   ./setup.sh --update             update the apps now; undone if that breaks them
 #   ./setup.sh --save-logins        save the logins in 1Password
 #   ./setup.sh --kobo               sync the Kobo that is plugged in with Calibre-Web
@@ -291,6 +291,7 @@ fi
 step "Connecting the apps to each other"
 python3 scripts/configure.py connect
 python3 scripts/state.py record
+python3 scripts/health.py
 
 if [[ -z "${UPDATE_RUNNING:-}" ]]; then
   schedule=on

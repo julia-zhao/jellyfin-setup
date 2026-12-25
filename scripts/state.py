@@ -95,6 +95,15 @@ def running_services():
     return dict(line.split("|", 1) for line in result.stdout.decode().splitlines() if "|" in line)
 
 
+def troubled(state, running):
+    """Name and problem of each app that should be running well but is not."""
+    for service in state["services"]:
+        if service not in running:
+            yield service, f"{service} is not running"
+        elif any(word in running[service] for word in ("unhealthy", "Restarting", "Paused")):
+            yield service, f"{service}: {running[service]}"
+
+
 def outside_vpn():
     """Running apps that should use gluetun's network but do not."""
 
@@ -168,11 +177,7 @@ def status():
     if running is None:
         problems.append("Docker is not reachable")
     else:
-        for service in state["services"]:
-            if service not in running:
-                problems.append(f"{service} is not running")
-            elif any(word in running[service] for word in ("unhealthy", "Restarting", "Paused")):
-                problems.append(f"{service}: {running[service]}")
+        problems += [problem for _, problem in troubled(state, running)]
         for service in outside_vpn() if running else ():
             problems.append(f"{service} is running outside the VPN. Stop it: docker stop home-media-server-{service}-1")
 
@@ -219,6 +224,9 @@ def status():
         print(line)
     for problem in problems:
         print(f"Problem: {problem}")
+    import health
+
+    health.refresh()
     return 1 if problems else 0
 
 

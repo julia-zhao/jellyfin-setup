@@ -37,7 +37,7 @@ It needs Linux, or Windows with WSL 2 and [Docker Desktop](https://docs.docker.c
 | Bazarr | http://localhost:6767 | Subtitles |
 | qBittorrent | http://localhost:8080 | Downloads |
 
-The rest of your home only reaches Jellyfin, Seerr and Calibre-Web. The other apps only open on this computer, and nothing is open to the internet.
+The rest of your home only reaches Jellyfin, Seerr and Calibre-Web. The other apps only open on this computer, and nothing is open to the internet. To use the server while travelling, see below.
 
 ## On your TV, phone and other devices
 
@@ -49,6 +49,22 @@ To keep it reliable:
 - **Start Docker Desktop with Windows,** in its settings.
 - **Reserve the computer's address** in your router's settings, so that it stays the same. If it changes, run `./setup.sh` again.
 - **Proton VPN app on the same computer:** the server does not need it, as it has its own connection. If you use it anyway, turn on "Allow LAN connections" in its settings, or other devices may lose the server.
+
+## Away from home
+
+Remote access is off until you turn it on, which has to be done at home, before you leave:
+
+```sh
+./setup.sh --remote on 14d    # on for 14 days; leave out 14d for no end date
+./setup.sh --remote off
+```
+
+It uses [Tailscale](https://tailscale.com), a private network for your own devices. The first time, setup shows an address where you sign in or make an account. Then install the Tailscale app on your phone or laptop, sign in to the same account, and open the addresses that setup prints, which start with `http://100.`. Only Jellyfin, Seerr and Calibre-Web can be reached.
+
+- **Do not install Tailscale on the server computer itself.** There it would open more than these three, and stay on.
+- Turn on two-factor login for the account you sign in with, and device approval in Tailscale's settings.
+- Windows does not go to sleep while remote access is on. After a restart, someone has to sign in to Windows, and Docker Desktop has to start with it.
+- At home nothing changes, and no device there needs Tailscale.
 
 ## Ebooks and your Kobo
 

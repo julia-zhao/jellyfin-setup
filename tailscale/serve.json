@@ -1,0 +1,7 @@
+{
+  "TCP": {
+    "8096": { "TCPForward": "jellyfin:8096" },
+    "5055": { "TCPForward": "seerr:5055" },
+    "8083": { "TCPForward": "calibre-web:8083" }
+  }
+}

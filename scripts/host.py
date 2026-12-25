@@ -30,6 +30,7 @@ if ($approved -and ($approved[0] % 2)) { $starts = $false }
   # The last two numbers are the times on mains and on battery.
   sleep = [Convert]::ToInt64($power[-2].Matches[0].Value.Trim(), 16)
   autostart = $starts
+  tailscale = [bool]((Get-Service Tailscale).Status -eq 'Running')
   docker = [string](Get-Item "$env:ProgramFiles\Docker\Docker\Docker Desktop.exe").VersionInfo.ProductVersion
 } | ConvertTo-Json -Compress
 """
@@ -82,6 +83,11 @@ def notes():
         found.append(
             f"this computer goes to sleep after {facts['sleep'] // 60} minutes, and the server "
             "stops with it. To keep it awake while plugged in: powercfg.exe /change standby-timeout-ac 0"
+        )
+    if facts.get("tailscale"):
+        found.append(
+            "Tailscale also runs on Windows itself. Devices in that network can then try to reach "
+            "everything on this computer that is open to your home, also when remote access is off."
         )
     if facts.get("autostart") is False:
         found.append(

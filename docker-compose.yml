@@ -109,6 +109,34 @@ services:
       <<: *healthcheck
       test: curl -fso /dev/null http://localhost:8083/login || exit 1
 
+  # Access from outside the home, off unless ./setup.sh --remote on turns it on. It has
+  # no rights and passes on only the three ports in tailscale/serve.json.
+  tailscale:
+    <<: *common
+    image: tailscale/tailscale:latest
+    profiles: [remote]
+    user: ${PUID}:${PGID}
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: /tmp
+    networks: [default, books]
+    entrypoint: [/bin/sh, /setup/start.sh]
+    environment:
+      TZ: ${TZ}
+      REMOTE_UNTIL: ${REMOTE_UNTIL:-0}
+      TS_HOSTNAME: home-media-server
+      TS_STATE_DIR: /state
+      TS_USERSPACE: "true"
+      TS_AUTH_ONCE: "true"
+      TS_SERVE_CONFIG: /setup/serve.json
+    volumes:
+      - ${CONFIG_DIR}/tailscale:/state
+      - ./tailscale:/setup:ro
+    # Healthy also while nobody has signed in, or setup would call it broken.
+    healthcheck:
+      <<: *healthcheck
+      test: test -e /tmp/ended || tailscale --socket /tmp/tailscaled.sock status --json >/dev/null || exit 1
+
   # The VPN zone starts here. setup.sh turns the "torrents" profile on once vpn.env
   # is filled in; until then neither gluetun nor any app below it starts.
   gluetun:

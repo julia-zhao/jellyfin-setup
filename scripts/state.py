@@ -111,7 +111,7 @@ def outside_vpn():
     return [
         service
         for service, _, network in apps
-        if service not in ("jellyfin", "seerr", "calibre-web", "gluetun") and network not in allowed
+        if service not in ("jellyfin", "seerr", "calibre-web", "tailscale", "gluetun") and network not in allowed
     ]
 
 
@@ -198,6 +198,12 @@ def status():
             problems.append(f"Jellyfin does not answer at this computer's home address, {lan}")
         if env.get("LAN_ADDRESS") not in (None, lan):
             problems.append(f"this computer's home address changed from {env['LAN_ADDRESS']} to {lan}")
+    import remote  # Not at the top, as it needs this file.
+
+    line, problem = remote.summary()
+    lines.append(line)
+    if problem:
+        problems.append(problem)
     lines += [f"Note: {note}" for note in host.notes()]
 
     print("Status: needs attention" if problems else "Status: installed")
@@ -263,7 +269,8 @@ def record():
         "data_dir": env["DATA_DIR"],
         "config_dir": env["CONFIG_DIR"],
         "downloads_enabled": "torrents" in env.get("COMPOSE_PROFILES", "").split(","),
-        "services": sorted(services.stdout.decode().split()),
+        # Remote access comes and goes, and is checked by itself.
+        "services": sorted(set(services.stdout.decode().split()) - {"tailscale"}),
     }
     if "last_update" in previous:
         state["last_update"] = previous["last_update"]

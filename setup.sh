@@ -8,6 +8,7 @@
 #   ./setup.sh --update             update the apps now; undone if that breaks them
 #   ./setup.sh --save-logins        save the logins in 1Password
 #   ./setup.sh --kobo               sync the Kobo that is plugged in with Calibre-Web
+#   ./setup.sh --remote on 14d      access from outside the home, for 14 days (or on, off)
 #   ./setup.sh --ignore-previous    set up even if the earlier library is missing
 set -euo pipefail
 
@@ -25,10 +26,11 @@ while (($#)); do
     --data-dir) [[ -n "${2:-}" ]] || die "--data-dir needs a path"; DATA_DIR_ARG="$2"; shift 2 ;;
     --status) exec python3 scripts/state.py status ;;
     --kobo) exec python3 scripts/kobo.py ;;
+    --remote) shift; exec python3 scripts/remote.py "$@" ;;
     --save-logins) exec python3 scripts/save_logins.py ;;
     --update) shift; exec bash scripts/update.sh "$@" ;;
     --ignore-previous) IGNORE_PREVIOUS=true; shift ;;
-    -h|--help) sed -n '2,11s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 0 ;;
     *) die "unknown option: $1 (see --help)" ;;
   esac
 done
@@ -153,6 +155,8 @@ write_env() {
   env_default VIEWER_USER viewer
   env_default VIEWER_PASSWORD "$(python3 -c 'import secrets; print(secrets.token_hex(5))')"
   env_default AUTO_UPDATE on
+  # Changed by ./setup.sh --remote.
+  env_default REMOTE_ACCESS off
   env_default SUBTITLE_LANGUAGES en
   # Jellyfin, Seerr and Calibre-Web are open to the home network; the admin apps are not.
   env_default MEDIA_BIND 0.0.0.0
@@ -175,8 +179,11 @@ write_env() {
   # setting to change that.
   [[ -f vpn.env ]] || (umask 077; cp vpn.env.example vpn.env)
   chmod 600 vpn.env
-  if vpn_configured; then
-    env_set COMPOSE_PROFILES torrents
+  local profiles=""
+  ! vpn_configured || profiles=torrents
+  [[ "$(env_get REMOTE_ACCESS)" != on ]] || profiles="${profiles:+$profiles,}remote"
+  if [[ -n "$profiles" ]]; then
+    env_set COMPOSE_PROFILES "$profiles"
   else
     env_unset COMPOSE_PROFILES
   fi
@@ -193,7 +200,7 @@ make_folders() {
   fi
   # Created here because Docker would create them owned by root.
   mkdir -p "$data"/{media,torrents}/{movies,tv,music,books} "$data/media/books-bindery" \
-    "$config"/{jellyfin,jellyfin-cache,seerr,gluetun,qbittorrent,prowlarr,sonarr,radarr,lidarr,bazarr,calibre-web,bindery,books-ingest}
+    "$config"/{jellyfin,jellyfin-cache,seerr,gluetun,qbittorrent,prowlarr,sonarr,radarr,lidarr,bazarr,calibre-web,bindery,books-ingest,tailscale}
   # The apps leave files with keys in them readable to every user.
   chmod 700 "$config"
   # Jellyfin skips an empty library folder and ignores updates about it, so the
@@ -227,6 +234,7 @@ compose="${compose#v}"
 echo "All tools are there. Docker is running."
 
 step "Preparing settings and folders"
+[[ ! -f .env ]] || python3 scripts/remote.py expire
 write_env
 make_folders
 link_skill
@@ -274,7 +282,8 @@ python3 scripts/state.py record
 
 if [[ -z "${UPDATE_RUNNING:-}" ]]; then
   schedule=on
-  [[ "$(env_get AUTO_UPDATE)" != off ]] || schedule=off
+  # The daily check also cleans up after remote access with an end date.
+  [[ "$(env_get AUTO_UPDATE)" != off || -n "$(env_get REMOTE_UNTIL)" ]] || schedule=off
   python3 scripts/host.py schedule "$schedule" ||
     printf '\nNote: could not turn the weekly update schedule %s. Update by hand with ./setup.sh --update\n' "$schedule"
 fi

@@ -1,6 +1,6 @@
 ---
 name: home-media-server
-description: Set up, repair, check or change the user's Jellyfin media server (Jellyfin, Seerr, Sonarr, Radarr, Lidarr, Prowlarr, Bazarr, Bindery, qBittorrent behind a VPN, and Calibre-Web for ebooks and Kobo sync) from the home-media-server repository, for use on the home network.
+description: Set up, repair, check or change the user's Jellyfin media server (Jellyfin, Seerr, Sonarr, Radarr, Lidarr, Prowlarr, Bazarr, Bindery, qBittorrent behind a VPN, and Calibre-Web for ebooks and Kobo sync) from the home-media-server repository, for use on the home network and, when turned on, while travelling.
 ---
 
 # Jellyfin media server setup
@@ -11,9 +11,10 @@ description: Set up, repair, check or change the user's Jellyfin media server (J
 
 The user settled these. Follow them in every change, and ask before going against one. The reasons are in `docs/design.md`.
 
-- **Nothing contacts a torrent site or peer from the home connection.** Every app but Jellyfin, Seerr and Calibre-Web runs only inside the VPN container's network, whatever is set in it. If the VPN drops, their connection drops too. There is no setting to bypass this, so do not add one, and do not download a torrent any other way, even as a test. A home-made VPN server is no substitute: its traffic still leaves from the home address.
+- **Nothing contacts a torrent site or peer from the home connection.** Every app but Jellyfin, Seerr, Calibre-Web and Tailscale runs only inside the VPN container's network, whatever is set in it. If the VPN drops, their connection drops too. There is no setting to bypass this, so do not add one, and do not download a torrent any other way, even as a test. A home-made VPN server is no substitute: its traffic still leaves from the home address.
 - **Indexers go in Prowlarr,** which passes them to the other apps. Presets never include a torrent site.
-- **Local access only.** Jellyfin, Seerr and Calibre-Web are open to the home network, and every other app only to this computer. Do not open router ports or add a reverse proxy, tunnel or other remote access unless the user asks for it.
+- **Remote access is off by default,** and only through `./setup.sh --remote on`, which runs Tailscale in a container that passes on Jellyfin, Seerr and Calibre-Web and nothing else. Do not turn it on unless the user asks. Do not install Tailscale on the computer itself, use its Funnel, subnet routes or exit node, open router ports or add a reverse proxy.
+- **At home,** Jellyfin, Seerr and Calibre-Web are open to the home network, and every other app only to this computer.
 - **The admin login stays on this computer.** TVs, phones and other people use the viewer login, which can watch, request and read but not manage.
 - **Three admin passwords.** `ADMIN_PASSWORD` is for the apps open to the home network (Jellyfin, Seerr, Calibre-Web), `QBITTORRENT_PASSWORD` for qBittorrent and Bindery, `DOWNLOADS_PASSWORD` for the other apps behind the VPN. Never give one group the password of another, not even in a settings file, so that a break-in there does not open the rest. Sonarr, Radarr and Lidarr are the exception: they need the login of qBittorrent.
 - **Bindery gets as little as possible.** It is a young app. It stays behind the VPN and open to this computer only, sees only the folders for books, and sends no usage data. It has one shared library: its serious known flaws were in the mode with separate ones (`BINDERY_ENFORCE_TENANCY`), so leave that off.
@@ -35,6 +36,7 @@ The user settled these. Follow them in every change, and ask before going agains
 - `scripts/host.py`: finds this computer's home address and things that take the server offline, such as sleep. Also makes the update schedule: a Windows scheduled task in WSL, a systemd user timer on Linux.
 - `gluetun/`: two extra firewall rules, and the script that passes Proton's port to qBittorrent.
 - `calibre-web/`: sets the logins and Kobo sync before anything in the container starts, in place of the image's well-known password. The image is Calibre-Web Automated.
+- `scripts/remote.py` and `tailscale/`: remote access, behind `./setup.sh --remote on [14d]` and `off`. Also keeps Windows awake meanwhile.
 - `scripts/kobo.py`: points a plugged-in Kobo at Calibre-Web, behind `./setup.sh --kobo`.
 - `scripts/state.py`: writes and checks the setup file, `.setup-state.json`, which records when setup last succeeded, where media and app settings are, and which services belong to it. Do not edit that file by hand.
 - `.env`: settings, logins and API keys. `vpn.env`: VPN credentials.
@@ -82,7 +84,7 @@ The user settled these. Follow them in every change, and ask before going agains
 ./setup.sh --status
 ```
 
-It should print `Status: installed` with no `Problem:` lines. It also checks that no app but Jellyfin, Seerr and Calibre-Web has a network outside the VPN. Then re-run `./setup.sh`: it logs in to every app and makes Sonarr, Radarr, Lidarr, Prowlarr and Bindery test their connections as it saves them, so a clean run means the connections work.
+It should print `Status: installed` with no `Problem:` lines. It also checks that no app but Jellyfin, Seerr, Calibre-Web and Tailscale has a network outside the VPN. Then re-run `./setup.sh`: it logs in to every app and makes Sonarr, Radarr, Lidarr, Prowlarr and Bindery test their connections as it saves them, so a clean run means the connections work.
 
 With downloads on, check the VPN for the apps in it, before adding any torrent. Bindery is not in the list because its image has no shell; it uses the same network, which `--status` checks. The first command must print the provider's address, not the home one, and the second must fail:
 
@@ -104,6 +106,7 @@ Once the VPN check passes and there is an indexer, request a movie in Seerr (htt
 - **Admin passwords**: for `ADMIN_PASSWORD`, change it inside Jellyfin first; for `QBITTORRENT_PASSWORD`, inside qBittorrent first. Then set it in `.env` and re-run. The other apps take the new one from there, and `DOWNLOADS_PASSWORD` only needs the change in `.env`. Keep the three different.
 - **Update the apps now**: `./setup.sh --update`. Do not use `docker compose pull`, which makes no backup.
 - **Weekly updates on or off**: `AUTO_UPDATE` in `.env`, then `./setup.sh`.
+- **Access while travelling**: `./setup.sh --remote on 14d`, at home before leaving. The first time it prints an address where the user signs in to Tailscale; run it in the user's terminal, or pass the address on. `./setup.sh --remote off` ends it. `--status` shows whether it is on and the addresses to use.
 - **Admin apps from other devices**: closed by choice. If the user asks for it, set `ADMIN_BIND=0.0.0.0`.
 
 ## Problems
@@ -117,6 +120,7 @@ Once the VPN check passes and there is an indexer, request a movie in Seerr (htt
 - **"rejected the login in .env"**: the password was changed in the app but not in `.env`, or the reverse. See Admin passwords above.
 - **An update keeps being undone**: `update.log` shows which step failed. Often an app's API has changed. Read the app's API description and fix `scripts/configure.py`.
 - **Other devices cannot reach Jellyfin**: run `./setup.sh --status`. Then check, in order: the computer is awake, the device is on the same Wi-Fi and not a guest network, the Proton VPN app allows LAN connections, and Windows Firewall allows Docker Desktop on private networks.
+- **No connection from outside**: the computer must be on with Docker running, `--status` must show remote access as on, and the device must be signed in to the same Tailscale account with the app turned on. Slow video usually means the traffic goes through a relay: `docker compose exec tailscale tailscale --socket /tmp/tailscaled.sock status` shows this. Pick a lower quality in Jellyfin.
 - **The Kobo does not sync**: it must be on the home Wi-Fi, and the computer awake. If the home address changed, run `./setup.sh`, then `./setup.sh --kobo` with the Kobo plugged in.
 - **A book from Bindery does not show up in Calibre-Web**: `docker compose logs calibre-web`, and look in `books-ingest` in the settings folder. Files that could not be added go to `calibre-web/processed_books/failed`.
 - **Calibre-Web stays off**: `docker compose logs calibre-web`. It does not open without our logins.

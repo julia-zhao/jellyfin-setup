@@ -23,6 +23,8 @@ if [[ -z "${SETUP_LOCKED:-}" ]]; then
 fi
 (umask 077; touch update.log)
 if [[ "$SCHEDULED" == true ]]; then
+  # Tailscale has stopped by itself by then. This also turns sleep back on.
+  python3 scripts/remote.py expire >>update.log 2>&1 || true
   [[ "$(env_get AUTO_UPDATE)" != off ]] || exit 0
   python3 scripts/state.py update-due || exit 0
   if [[ -f update.log ]] && (($(stat -c %s update.log) > 1000000)); then

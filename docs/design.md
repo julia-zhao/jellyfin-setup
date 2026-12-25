@@ -6,55 +6,78 @@ How the parts of the media server fit together, and why. For installing and usin
 
 ```mermaid
 flowchart TB
+  subgraph lan["Home network"]
+    devices(["TV, phone, Kobo,<br/>other computers"])
+  end
+
+  subgraph pc["This computer"]
+    browser(["Your browser"])
+
+    subgraph docker["Docker"]
+      subgraph open["Open to the home network"]
+        seerr["<b>Seerr</b><br/>:5055"]
+        jellyfin["<b>Jellyfin</b><br/>:8096"]
+        books["<b>Calibre-Web</b><br/>:8083<br/>on a network of its own"]
+      end
+
+      subgraph zone["VPN zone: gluetun's network and firewall. Open to this computer only"]
+        subgraph apps["Apps that search or download"]
+          others["<b>Prowlarr</b> :9696<br/><b>qBittorrent</b> :8080<br/><b>Bazarr</b> :6767"]
+          bindery["<b>Bindery</b><br/>:8787"]
+          arr["<b>Sonarr</b> :8989<br/><b>Radarr</b> :7878<br/><b>Lidarr</b> :8686"]
+        end
+        tunnel{{"<b>gluetun</b>"}}
+      end
+
+      tailscale["<b>Tailscale</b><br/>off unless turned on"]
+    end
+  end
+
+  subgraph travel["Away from home"]
+    away(["Your phone or laptop"])
+  end
+
   subgraph internet["Internet"]
+    vpn{{"<b>VPN provider</b>"}}
     peers["Torrent peers"]
-    vpn["VPN provider"]
     indexers["Indexers"]
     sites["Film, show and book details,<br/>subtitles, Kobo store"]
   end
 
-  subgraph lan["Home network"]
-    devices["TV, phone, Kobo,<br/>other computers"]
-  end
-
-  subgraph pc["This computer"]
-    browser["Your browser"]
-
-    subgraph docker["Docker"]
-      subgraph open["Open to the home network"]
-        jellyfin["Jellyfin :8096"]
-        seerr["Seerr :5055"]
-        books["Calibre-Web :8083<br/>on a network of its own"]
-      end
-
-      subgraph zone["VPN zone: gluetun's network and firewall. Open to this computer only"]
-        arr["Sonarr :8989<br/>Radarr :7878<br/>Lidarr :8686"]
-        bazarr["Bazarr :6767"]
-        bindery["Bindery :8787"]
-        prowlarr["Prowlarr :9696"]
-        qbit["qBittorrent :8080"]
-        tunnel["gluetun"]
-      end
-    end
-  end
-
-  devices --> open
-  browser --> open
   browser -->|"web pages only"| zone
+  browser --> open
+  devices --> open
+  away -.->|"encrypted, over the internet"| tailscale
+  tailscale -.->|"these three ports only"| open
   seerr -->|requests| arr
   arr -->|"new files"| jellyfin
-  bindery -->|"new books,<br/>through a shared folder"| books
+  bindery -->|"new books, through<br/>a shared folder"| books
   open -->|"normal connection"| sites
-  arr --> tunnel
-  bazarr --> tunnel
-  bindery --> tunnel
-  prowlarr --> tunnel
-  qbit --> tunnel
+  apps ==> tunnel
   tunnel ==>|"encrypted, the only way out"| vpn
-  vpn ==> peers
-  vpn ==> indexers
-  vpn ==> sites
+  vpn ==> peers & indexers & sites
+
+  classDef user fill:#e2e8f0,stroke:#64748b,color:#0f172a
+  classDef media fill:#dbeafe,stroke:#2563eb,color:#0f172a
+  classDef vpn fill:#dcfce7,stroke:#16a34a,color:#0f172a
+  classDef remote fill:#fef3c7,stroke:#d97706,color:#0f172a
+  class away,devices,browser,peers,indexers,sites user
+  class seerr,jellyfin,books media
+  class arr,bindery,others,tunnel,vpn vpn
+  class tailscale remote
+  style travel fill:#d9770614,stroke:#d97706
+  style lan fill:#64748b14,stroke:#64748b
+  style internet fill:#64748b14,stroke:#64748b
+  style pc fill:#64748b0d,stroke:#64748b
+  style docker fill:#64748b14,stroke:#64748b,stroke-dasharray:4
+  style open fill:#2563eb1f,stroke:#2563eb
+  style zone fill:#16a34a1f,stroke:#16a34a,stroke-width:3px
+  style apps fill:#16a34a14,stroke:#16a34a,stroke-dasharray:4
+  linkStyle 9,10,11,12,13 stroke:#16a34a,stroke-width:3px
+  linkStyle 3,4 stroke:#d97706,stroke-width:2px
 ```
+
+Green is behind the VPN, blue is open to the home network, and yellow is remote access.
 
 | Boundary | What enforces it |
 | --- | --- |
@@ -63,11 +86,11 @@ flowchart TB
 | Every app needs a login | Setup sets an admin login from `.env` in each app. TVs and phones use a separate viewer login, which can only watch, request and read. A Kobo uses a key of its own, with the rights of the viewer. |
 | A break-in to an app open to the home network does not open the rest | Three admin passwords: `ADMIN_PASSWORD` for Jellyfin, Seerr and Calibre-Web, `QBITTORRENT_PASSWORD` for qBittorrent and Bindery, `DOWNLOADS_PASSWORD` for the rest of the VPN zone. Jellyfin, Seerr and Calibre-Web never get the last two, and Bindery never gets the last one. |
 | Jellyfin and Seerr reach only Sonarr and Radarr in the VPN zone | A firewall rule. Partly, see known limits |
-| Calibre-Web is apart from the other apps | It is alone in the Docker network `books`. It shares one folder with Bindery, for new books. Partly, see known limits |
+| Calibre-Web is apart from the other apps | It is in a Docker network of its own, `books`, which only Tailscale joins while remote access is on. It shares one folder with Bindery, for new books. Partly, see known limits |
 | Bindery, the youngest app, can do the least | It runs without any rights, cannot change its own container, and sees only the folders for books. Partly, see known limits |
 | A broken-into app stays in its container | Each container starts with few rights, cannot gain more, and cannot control Docker |
 | Nothing can contact a torrent site or peer outside the VPN | Every app that searches or downloads has no network of its own, and gluetun's firewall blocks the rest (see below) |
-| Nothing is reachable from the internet | No router ports are opened, and there is no remote access. |
+| Strangers on the internet can reach nothing | No router ports are opened. Remote access is off by default, and when on it only lets in devices signed in to your Tailscale network (see below). |
 
 Containers reach each other by service name, such as `http://radarr:7878`. The names of the apps in the VPN zone are aliases of gluetun.
 
@@ -75,7 +98,7 @@ Jellyfin and Seerr share a Docker network with gluetun, because Seerr passes req
 
 **Known limits.** With Docker Desktop, any container can open the web pages of all apps through this computer's own ports (`host.docker.internal`), whichever network it is in. Those requests look like ones from your browser, so a firewall rule cannot tell them apart. What stops a broken-into app there is that every app asks for a login, and that the VPN zone has its own passwords. This does not give any app a way around the VPN.
 
-Jellyfin, Seerr and Calibre-Web can still reach other devices at home, such as the router, because Docker Desktop offers no lasting way to block that. Seerr holds the API keys of Sonarr and Radarr, which it needs to pass on requests, so a break-in to Seerr does reach those two. The connection to these three is not encrypted, which is why the admin login should stay on this computer.
+Jellyfin, Seerr and Calibre-Web can still reach other devices at home, such as the router, because Docker Desktop offers no lasting way to block that. Seerr holds the API keys of Sonarr and Radarr, which it needs to pass on requests, so a break-in to Seerr does reach those two. The connection to these three is not encrypted, which is why the admin login should stay on this computer. Through Tailscale it is encrypted.
 
 Bindery has to know the login of qBittorrent and the API key of Prowlarr. The apps in the VPN zone also share one network, so no firewall rule stands between them. A break-in to Bindery therefore reaches those two, and through Prowlarr possibly Sonarr, Radarr and Lidarr, but it stays behind the VPN.
 
@@ -85,7 +108,7 @@ Calibre-Web opens each book that Bindery passes on, by itself. A harmful file ma
 
 ```mermaid
 flowchart LR
-  you["You"] -->|request| seerr["Seerr"]
+  you(["You"]) -->|request| seerr["Seerr"]
   seerr -->|"film or show"| arr["Radarr or Sonarr"]
   arr -->|search| prowlarr["Prowlarr"]
   prowlarr -->|results| arr
@@ -94,20 +117,34 @@ flowchart LR
   arr -->|"link into library"| jellyfin["Jellyfin"]
   bazarr["Bazarr"] -->|subtitles| jellyfin
   jellyfin -->|watch| you
+
+  classDef user fill:#e2e8f0,stroke:#64748b,color:#0f172a
+  classDef media fill:#dbeafe,stroke:#2563eb,color:#0f172a
+  classDef vpn fill:#dcfce7,stroke:#16a34a,color:#0f172a
+  class you user
+  class seerr,jellyfin media
+  class arr,prowlarr,qbit,bazarr vpn
 ```
 
 Books take their own way, starting in Bindery on this computer:
 
 ```mermaid
 flowchart LR
-  you["You"] -->|"add a book"| bindery["Bindery"]
+  you(["You"]) -->|"add a book"| bindery["Bindery"]
   you -->|upload| books["Calibre-Web"]
   bindery -->|search| prowlarr["Prowlarr"]
   prowlarr -->|results| bindery
   bindery -->|"best match"| qbit["qBittorrent"]
   qbit -->|"finished file"| bindery
   bindery -->|"copy, through books-ingest"| books
-  books -->|"sync over Wi-Fi"| kobo["Kobo"]
+  books -->|"sync over Wi-Fi"| kobo(["Kobo"])
+
+  classDef user fill:#e2e8f0,stroke:#64748b,color:#0f172a
+  classDef media fill:#dbeafe,stroke:#2563eb,color:#0f172a
+  classDef vpn fill:#dcfce7,stroke:#16a34a,color:#0f172a
+  class you,kobo user
+  class books media
+  class bindery,prowlarr,qbit vpn
 ```
 
 | Component | Role |
@@ -132,6 +169,21 @@ A Kobo asks one address for its books and its store. `./setup.sh --kobo` replace
 - **Address.** The Kobo remembers `LAN_ADDRESS`. If that changes, `--kobo` has to be run again.
 - **Login.** The image comes with a well-known password. The container starts with `calibre-web/prepare.sh`, which replaces it before it starts anything else, every time. It gets our passwords only as hashes, not in a readable form. If it cannot, the website stays off.
 
+## Remote access
+
+`./setup.sh --remote on 14d` opens Jellyfin, Seerr and Calibre-Web to your own devices for 14 days. Without a number it stays on until `./setup.sh --remote off`. It uses Tailscale, a private network that only devices signed in to your account can join.
+
+- **Off means gone.** The container only exists while remote access is on. It has to be turned on at home, before leaving.
+- **Three ports only.** Tailscale runs in a container without rights and passes on what `tailscale/serve.json` lists. Installed on Windows itself, it would offer everything that is open on this computer, and would not follow this switch. Setup warns when it finds it there.
+- **If it were broken into,** the container could reach what Jellyfin, Seerr and Calibre-Web can (see known limits), but not control Docker or get around the VPN.
+- **It ends on time.** `tailscale/start.sh` stops Tailscale at the end date by itself. The daily check then removes the container and turns sleep back on, so that part can take a day longer.
+- **Sleep.** While it is on, Windows does not sleep when plugged in. The earlier setting is kept in `.env` and put back, unless someone changed it meanwhile. On Linux this is left alone.
+- **Sign-in.** The first time, setup shows an address to sign in at. The key made then is in `CONFIG_DIR/tailscale`, so later it connects by itself until Tailscale asks for a new sign-in.
+- **What it rests on.** Whoever gets into the Tailscale account can add a device, and would then see the login pages of the three apps. Tailscale, the company, sees which devices connect and when, but not what they send.
+- **Speed.** From inside Docker Desktop a direct connection often fails, and then the traffic takes a detour through Tailscale's relays, still encrypted.
+
+It has nothing to do with the VPN for torrents, which stays as described next.
+
 ## Torrents and the VPN
 
 Everything that searches for media, downloads or manages downloads runs in the VPN zone. So it does not matter what is set in those apps: an indexer added directly in Sonarr, Redirect in Prowlarr or a torrent site as a subtitle source still goes through the VPN. There is no setting to run them without it. Several things each stop a leak:
@@ -153,6 +205,7 @@ Everything that searches for media, downloads or manages downloads runs in the V
 
 What the VPN does not cover:
 
+- Tailscale uses the normal connection while remote access is on. It carries only the three apps below.
 - Jellyfin, Seerr and Calibre-Web use the normal connection, for film, show and book details, pictures and the Kobo store. None of them searches for media or downloads it: Seerr only tells Sonarr or Radarr which title is wanted, and everything after that happens in the VPN zone. Unlike in the zone, this rests on what the three apps do, not on a block. Do not add plugins to Jellyfin that search or download.
 - It hides the home IP address from peers and sites, but it is not complete anonymity. The VPN provider knows the home address and, usually, who pays.
 
@@ -185,7 +238,7 @@ CONFIG_DIR/books-ingest            new books on their way from Bindery to Calibr
 5. It checks that the VPN zone cannot use the normal connection.
 6. `configure.py connect` sets up the admin logins, the viewer login, and connections through each app's API.
 7. `state.py record` writes the setup file.
-8. `host.py schedule` turns the weekly update on, or off if `AUTO_UPDATE=off`.
+8. `host.py schedule` turns the daily check for updates on, or off if `AUTO_UPDATE=off`.
 
 | File (none are in git) | Holds | If lost |
 | --- | --- | --- |
@@ -206,6 +259,8 @@ Back up `.env`, `vpn.env`, `CONFIG_DIR` and `media/books`. `backups/` only holds
 3. It stops the apps and saves `CONFIG_DIR` to `backups/`, keeping the last two.
 4. It runs `setup.sh`, which starts the new versions, tests the VPN block, and connects the apps. That is also the test of the update.
 5. If any of it fails, it puts back both the old versions and the settings. The settings matter because an update can change a database so that the old version cannot read it.
+
+The same check cleans up after remote access with an end date, so the schedule also runs then with `AUTO_UPDATE=off`.
 
 It runs on the host because a container doing this would need control over Docker, and with that over the whole computer. Updates to this repo and to Docker itself are not included.
 

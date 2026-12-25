@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turn access from outside the home on or off (./setup.sh --remote on [14d] | off).
+"""Turn access from outside the home on or off (./setup.sh --remote on [14d] | off | limit).
 
 Tailscale runs in a container of its own that only passes on Jellyfin, Seerr and
 Calibre-Web. While it is off, that container does not exist.
@@ -20,7 +20,10 @@ import host
 from state import REPO, read_env
 
 PORTS = ((8096, "Jellyfin"), (5055, "Seerr"), (8083, "Calibre-Web"))
-USAGE = "Error: use ./setup.sh --remote on, --remote on 14d (ends after 14 days), or --remote off"
+USAGE = (
+    "Error: use ./setup.sh --remote on, --remote on 14d (ends after 14 days), --remote off, "
+    "--remote limit 2 (Mbps for each video), or --remote limit off"
+)
 
 
 def profiles(remote):
@@ -96,6 +99,7 @@ def summary():
     if now.get("BackendState") != "Running":
         return line, "remote access is on but not connected. To sign in, run the same --remote command again"
     address = now["Self"]["TailscaleIPs"][0]
+    line += f". Video quality: {quality(env)}"
     return f"{line}. " + ", ".join(f"http://{address}:{port} ({name})" for port, name in PORTS), None
 
 
@@ -128,6 +132,8 @@ def on(days):
     if compose("up", "-d", "--wait", "tailscale").returncode:
         off()
         sys.exit("Error: Tailscale did not start, so remote access is off again.")
+    if subprocess.run([sys.executable, "scripts/configure.py", "limit-remote"], cwd=REPO).returncode:
+        print("Warning: could not set the video quality for outside the home. Run ./setup.sh")
     stay_awake()
     # The daily check also cleans up after the end date.
     backup.update_schedule()
@@ -149,6 +155,21 @@ def off():
     print("Remote access is off.")
 
 
+def quality(env):
+    limit = env.get("REMOTE_LIMIT_MBPS", "0")
+    return "full" if float(limit) == 0 else f"up to {limit} Mbps"
+
+
+def set_limit(limit):
+    before = read_env().get("REMOTE_LIMIT_MBPS")
+    configure_env.write(REMOTE_LIMIT_MBPS=limit)
+    if subprocess.run([sys.executable, "scripts/configure.py", "limit-remote"], cwd=REPO).returncode:
+        configure_env.write(REMOTE_LIMIT_MBPS=before)
+        sys.exit("Error: could not change the limit. Is the server running?")
+    print(f"Video quality away from home: {quality(read_env())}. At home it is always full.")
+    print("A video that is playing keeps its quality until it is started again.")
+
+
 def main(arguments):
     if arguments == ["expire"]:
         env = read_env()
@@ -156,7 +177,12 @@ def main(arguments):
         if env.get("REMOTE_ACCESS") == "on" and until and until <= time.time():
             off()
         return
-    if arguments == ["off"]:
+    limit = None
+    if arguments[:1] == ["limit"] and len(arguments) == 2:
+        if arguments[1] != "off" and not re.fullmatch(r"(0\.[5-9]|[1-9]\d{0,2}(\.\d)?)", arguments[1]):
+            sys.exit(USAGE)
+        limit = "0" if arguments[1] == "off" else arguments[1]
+    elif arguments == ["off"]:
         days = None
     elif arguments[:1] == ["on"] and len(arguments) <= 2:
         length = re.fullmatch(r"([1-9]\d{0,2})d", arguments[1]) if arguments[1:] else None
@@ -174,7 +200,12 @@ def main(arguments):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         sys.exit("Error: setup or an update is already running")
-    off() if days is None else on(days)
+    if limit is not None:
+        set_limit(limit)
+    elif days is None:
+        off()
+    else:
+        on(days)
 
 
 if __name__ == "__main__":

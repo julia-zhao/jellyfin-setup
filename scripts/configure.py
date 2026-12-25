@@ -12,6 +12,7 @@ that exist are updated or left alone, never duplicated.
 import base64
 import hashlib
 import http.cookiejar
+import ipaddress
 import json
 import os
 import re
@@ -598,6 +599,36 @@ def busy():
     return any(session.get("NowPlayingItem") for session in jellyfin.get("/Sessions"))
 
 
+def at_home(subnet, gateway):
+    """What counts as home for Jellyfin: every private address, except the other containers.
+
+    Docker passes devices at home on from the gateway of its network, or on Linux with
+    their own address. Tailscale is another container, so what comes through it is remote.
+    """
+    docker, ranges = ipaddress.ip_network(subnet), []
+    for private in map(ipaddress.ip_network, ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
+        ranges += private.address_exclude(docker) if docker.subnet_of(private) else [private]
+    return [f"{gateway}/32"] + [str(network) for network in sorted(ranges)]
+
+
+def limit_remote(jellyfin=None):
+    """Set how much Jellyfin sends to a device that is not at home. Applies at once."""
+    if not jellyfin:
+        jellyfin = jellyfin_client()
+        jellyfin_login(jellyfin)
+    # Looked up each time, because Docker can give the network other addresses.
+    details = "{{range .IPAM.Config}}{{.Subnet}} {{.Gateway}} {{end}}"
+    command = ["docker", "network", "inspect", "home-media-server_default", "-f", details]
+    subnet, gateway = subprocess.run(command, stdout=subprocess.PIPE, check=True).stdout.decode().split()[:2]
+    home = at_home(subnet, gateway)
+    network = jellyfin.get("/System/Configuration/network")
+    if network["LocalNetworkSubnets"] != home:
+        jellyfin.post("/System/Configuration/network", {**network, "LocalNetworkSubnets": home})
+    settings, limit = jellyfin.get("/System/Configuration"), int(float(ENV["REMOTE_LIMIT_MBPS"]) * 1_000_000)
+    if settings["RemoteClientBitrateLimit"] != limit:
+        jellyfin.post("/System/Configuration", {**settings, "RemoteClientBitrateLimit": limit})
+
+
 def setup_jellyfin():
     """Return an API key for the other apps."""
     jellyfin = jellyfin_client()
@@ -616,6 +647,7 @@ def setup_jellyfin():
         jellyfin.post("/Startup/Complete")
 
     jellyfin_login(jellyfin)
+    limit_remote(jellyfin)
 
     # For watching. The admin login can delete media, so it
     # should not be typed into TVs or cross the Wi-Fi. New users are not admins.
@@ -786,10 +818,11 @@ if __name__ == "__main__":
     commands = {
         "prepare": prepare,
         "connect": connect,
+        "limit-remote": limit_remote,
         "busy": lambda: print("yes" if busy() else "no"),
     }
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
-        sys.exit("usage: configure.py prepare|connect|busy (run ./setup.sh instead)")
+        sys.exit("usage: configure.py prepare|connect|busy|limit-remote (run ./setup.sh instead)")
     try:
         commands[sys.argv[1]]()
     except SetupError as error:

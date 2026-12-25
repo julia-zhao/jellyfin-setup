@@ -187,7 +187,8 @@ A Kobo asks one address for its books and its store. `./setup.sh --kobo` replace
 - **Sleep.** While it is on, Windows does not sleep when plugged in. The earlier setting is kept in `.env` and put back, unless someone changed it meanwhile. On Linux this is left alone.
 - **Sign-in.** The first time, setup shows an address to sign in at. The key made then is in `CONFIG_DIR/tailscale`, so later it connects by itself until Tailscale asks for a new sign-in.
 - **What it rests on.** Whoever gets into the Tailscale account can add a device, and would then see the login pages of the three apps. Tailscale, the company, sees which devices connect and when, but not what they send.
-- **Speed.** From inside Docker Desktop a direct connection often fails, and then the traffic takes a detour through Tailscale's relays, still encrypted.
+- **Speed.** From inside Docker Desktop a direct connection often fails, and then the traffic takes a detour through Tailscale's relays, still encrypted. That can be too slow for video in full quality.
+- **Video quality.** So Jellyfin converts what is over 2 Mbps for a device that comes in through Tailscale. `./setup.sh --remote limit` changes that number or turns the limit off, and it is kept in `.env` as `REMOTE_LIMIT_MBPS`. Jellyfin tells the devices apart by address: those at home come from the gateway of the Docker network, the Tailscale container from another address in it. Setup looks that network up on each run, as Docker can change it. Devices at home always get full quality.
 
 It has nothing to do with the VPN for torrents, which stays as described next.
 

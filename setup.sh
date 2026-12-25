@@ -11,6 +11,7 @@
 #   ./setup.sh --backup             back up to Google Drive, now and every week (or off)
 #   ./setup.sh --restore            put the settings and books from that backup back
 #   ./setup.sh --remote on 14d      access from outside the home, for 14 days (or on, off)
+#   ./setup.sh --remote limit off   full video quality away from home (or a limit in Mbps, such as 2)
 #   ./setup.sh --ignore-previous    set up even if the earlier library is missing
 set -euo pipefail
 
@@ -34,7 +35,7 @@ while (($#)); do
     --save-logins) exec python3 scripts/save_logins.py ;;
     --update) shift; exec bash scripts/update.sh "$@" ;;
     --ignore-previous) IGNORE_PREVIOUS=true; shift ;;
-    -h|--help) sed -n '2,14s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,15s/^# \{0,1\}//p' "$0"; exit 0 ;;
     *) die "unknown option: $1 (see --help)" ;;
   esac
 done
@@ -164,6 +165,8 @@ write_env() {
   env_default BACKUP off
   # Changed by ./setup.sh --remote.
   env_default REMOTE_ACCESS off
+  # The most that Jellyfin sends to one device away from home. 0 is no limit.
+  env_default REMOTE_LIMIT_MBPS 2
   env_default SUBTITLE_LANGUAGES en
   # Jellyfin, Seerr and Calibre-Web are open to the home network; the admin apps are not.
   env_default MEDIA_BIND 0.0.0.0

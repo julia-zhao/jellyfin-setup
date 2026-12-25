@@ -59,6 +59,7 @@ Remote access is off until you turn it on, which has to be done at home, before 
 ```sh
 ./setup.sh --remote on 14d    # on for 14 days; leave out 14d for no end date
 ./setup.sh --remote off
+./setup.sh --remote limit off # full video quality away from home; "limit 2" caps it at 2 Mbps again
 ```
 
 It uses [Tailscale](https://tailscale.com), a private network for your own devices. The first time, setup shows an address where you sign in or make an account. Then install the Tailscale app on your phone or laptop, sign in to the same account, and open the addresses that setup prints, which start with `http://100.`. Only Jellyfin, Seerr and Calibre-Web can be reached.

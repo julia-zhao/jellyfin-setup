@@ -1,0 +1,126 @@
+---
+name: jellyfin-setup
+description: Set up, repair, check or change the user's Jellyfin media server (Jellyfin, Seerr, Sonarr, Radarr, Lidarr, Prowlarr, Bazarr, qBittorrent behind a VPN) from the jellyfin-setup repository, for use on the home network.
+---
+
+# Jellyfin media server setup
+
+`./setup.sh` does the whole installation. This skill covers what to settle before running it, how to check the result, and the steps only the user can do.
+
+## Decisions to keep
+
+The user settled these. Follow them in every change, and ask before going against one. The reasons are in `docs/design.md`.
+
+- **Nothing contacts a torrent site or peer from the home connection.** Every app but Jellyfin and Seerr runs only inside the VPN container's network, whatever is set in it. If the VPN drops, their connection drops too. There is no setting to bypass this, so do not add one, and do not download a torrent any other way, even as a test. A home-made VPN server is no substitute: its traffic still leaves from the home address.
+- **Indexers go in Prowlarr,** which passes them to the other apps. Presets never include a torrent site.
+- **Local access only.** Jellyfin and Seerr are open to the home network, and every other app only to this computer. Do not open router ports or add a reverse proxy, tunnel or other remote access unless the user asks for it.
+- **The admin login stays on this computer.** TVs, phones and other people use the viewer login, which can watch and request but not manage.
+- **Apps update weekly by themselves,** and a failed update is undone. Do not replace this with a container that controls Docker: access to Docker is access to the whole computer.
+- **Containers get as few rights as possible.** Keep `no-new-privileges`, the dropped capabilities, and the firewall rule that lets Jellyfin and Seerr reach only Sonarr and Radarr in the VPN zone.
+- **The user chooses where media lives.** Ask, and use the default only as a fallback.
+- **An existing library is never replaced silently.** Start from `./setup.sh --status`, and respect setup when it refuses.
+- **Secrets stay out of git and out of the chat.** They belong in `.env` and `vpn.env`, which are ignored along with any copies. The repo is public, and so is `vpn.env.example`: never put a real value in it.
+- **Do not promise complete anonymity.** The VPN hides the home address from peers and indexers, but the provider knows it. Jellyfin and Seerr fetch film details and posters over the normal connection.
+
+## Files
+
+- `setup.sh`: the one entry point. Starts or installs Docker, writes `.env`, creates folders, starts the containers, connects the apps, links this skill. Safe to re-run.
+- `scripts/configure.py`: configures every app through its API. Called by `setup.sh`.
+- `scripts/update.sh`: the updater, behind `./setup.sh --update`. Backs up `config/` to `backups/`, updates, and undoes it all if setup then fails. Logs to `update.log`.
+- `docker-compose.yml`: all services. gluetun (the VPN) and every app but Jellyfin and Seerr are in the `torrents` profile, which setup turns on through `COMPOSE_PROFILES` in `.env` once `vpn.env` is filled in.
+- `docs/design.md`: how the parts fit together, with a network diagram. Read it before changing the structure.
+- `scripts/host.py`: finds this computer's home address and things that take the server offline, such as sleep. Also makes the update schedule: a Windows scheduled task in WSL, a systemd user timer on Linux.
+- `gluetun/`: two extra firewall rules, and the script that passes Proton's port to qBittorrent.
+- `scripts/state.py`: writes and checks the setup file, `.setup-state.json`, which records when setup last succeeded, where media and app settings are, and which services belong to it. Do not edit that file by hand.
+- `.env`: settings, the admin login and API keys. `vpn.env`: VPN credentials.
+- `config/` holds app databases and `data/` holds media, unless `.env` points elsewhere.
+
+## Setup
+
+1. Find the repo with `readlink -f` on this skill's folder; do not assume its location. On Windows, work inside WSL.
+2. Run `./setup.sh --status`. It compares the setup file with what is on disk and running, and changes nothing. Act on its first line:
+   - **`Status: not installed`**: continue with step 3.
+   - **`Status: installed`**: tell the user when it was installed, where media lives and how many files are there. Do not install again or ask the setup questions; ask what they want to do (check, update, move media, change a setting). If the library has 0 files, offer to choose another location now, while there is nothing to move. If it says `Downloads: off`, offer step 4.
+   - **`Status: needs attention`**: explain each `Problem:` line. If services are stopped, a setting is not applied or the home address changed, run `./setup.sh`. If an app runs outside the VPN, stop it at once with the command in the line, then find out why. If the last update failed, read `update.log`. If the media folder, app settings or `.env` is missing, do not run setup: have the user reconnect the drive or restore the files first.
+   - **`Status: incomplete`**: an earlier run did not finish. Tell the user the location in `.env`, confirm it, then go to step 5.
+3. Settle where media should live. Always ask the user, with your question tool if you have one, unless they already named a location. Do not choose silently.
+   - Look at the drives first, so the choices are real:
+
+     ```sh
+     df -h --output=target,size,avail / /mnt/[a-z] 2>/dev/null   # WSL
+     df -h --output=target,size,avail -x tmpfs -x devtmpfs       # Linux
+     ```
+
+   - Offer the drive with the most free space first, as `<drive>/media` (for example `/mnt/e/media`), then the default, `data` inside this repo. Show the free space of each. The user can also type any other path. In WSL, say that the default sits on the Windows drive that holds WSL, usually C:, so that drive's free space is the real limit, not the figure for `/`.
+   - If the chosen folder already exists, look inside. If it has `media` or `torrents` folders with files, it may be an earlier library: say what is there and ask whether to use it. Files already in `media/movies`, `media/tv` and `media/music` show up in Jellyfin; Radarr and Sonarr need them added with their Import Existing option. Setup adds `media` and `torrents` folders inside it and leaves other files alone.
+   - **Fallback:** if the user has no preference, skips the question or cannot be asked, use the default by leaving out `--data-dir`. Tell them which location was used and that it can be changed later.
+4. Set up the VPN. `vpn.env.example` is written for Proton VPN, which needs a paid plan and one key from Proton's site.
+   - Copy it to `vpn.env` if that is missing, and walk the user through the steps in it. They paste the key into the file themselves.
+   - Ask which country to connect to if the preset one does not suit them. Nearby is fastest.
+   - For another provider, use its page in the gluetun wiki linked in the file.
+   - **Fallback:** with no VPN yet, go on. Only Jellyfin and Seerr start. The other apps stay off until there is a key and setup is run again.
+5. Run `./setup.sh --data-dir "<path>"`, or plain `./setup.sh` for the default. Downloads and library share this one folder, so files are not stored twice. The first run downloads several GB and builds the databases, which can take 10 minutes or more, so run it in the background. On Linux without Docker it asks for a sudo password; have the user run it if you cannot enter one.
+6. Every app should print `ready`. Pass on any `warning:` line.
+7. Tell the user what is left for them:
+   - **Add indexers** in Prowlarr (http://localhost:9696, Indexers > Add Indexer). It is only available once the VPN is set up, and nothing can be found until there is one. Prowlarr passes them to the other apps. Let the user choose; do not pick sites for them.
+   - Logins, both in `.env`: `VIEWER_USER` and `VIEWER_PASSWORD` for TVs, phones and other people, `ADMIN_USER` and `ADMIN_PASSWORD` for managing every app on this computer. Viewer requests in Seerr wait for approval by the admin.
+   - Updates run weekly. Pass on the note about an outdated Docker Desktop if setup prints it; the user has to update that themselves.
+   - Optional: more subtitle providers in Bazarr. The preset ones need no account.
+   - The addresses for other devices, which setup prints, and every `Note:` line (sleep, autostart, public network). Offer to change the sleep setting; do not change it without asking.
+   - Suggest reserving the computer's address in the router. If they run the Proton VPN app on the same computer, it needs "Allow LAN connections" turned on.
+
+## Check it
+
+```sh
+./setup.sh --status
+```
+
+It should print `Status: installed` with no `Problem:` lines. It also checks that no app but Jellyfin and Seerr has a network outside the VPN. Then re-run `./setup.sh`: it logs in to every app and makes Sonarr, Radarr, Lidarr and Prowlarr test their connections as it saves them, so a clean run means the connections work.
+
+With downloads on, check the VPN for the apps in it, before adding any torrent. The first command must print the provider's address, not the home one, and the second must fail:
+
+```sh
+for app in qbittorrent prowlarr sonarr radarr lidarr bazarr; do
+  docker compose exec $app curl -s https://ifconfig.me; echo
+  docker compose exec $app curl -s -m 5 --interface eth0 https://1.1.1.1 || echo "blocked, as it should be"
+done
+```
+
+Once the VPN check passes and there is an indexer, request a movie in Seerr (http://localhost:5055) and follow it through Radarr and qBittorrent into Jellyfin. The library file should be a hardlink: `stat -c %h <file>` prints 2 while the torrent still exists.
+
+## Change it
+
+- **Any setting**: edit `.env`, then re-run `./setup.sh`.
+- **Media location**: stop with `docker compose down`, move the `media` and `torrents` folders to the new place, then run `./setup.sh --data-dir <new path>`. Setup refuses while the old location still holds files.
+- **VPN provider, country or key**: edit `vpn.env`, then re-run `./setup.sh`. Emptying the key (`WIREGUARD_PRIVATE_KEY`, or `OPENVPN_USER` for OpenVPN) turns every app but Jellyfin and Seerr off.
+- **Viewer password**: change it in Jellyfin. `.env` only holds the first one.
+- **Admin password**: change it inside Jellyfin and qBittorrent first, then set `ADMIN_PASSWORD` in `.env` and re-run. The other apps take the new one from there.
+- **Update the apps now**: `./setup.sh --update`. Do not use `docker compose pull`, which makes no backup.
+- **Weekly updates on or off**: `AUTO_UPDATE` in `.env`, then `./setup.sh`.
+- **Admin apps from other devices**: closed by choice. If the user asks for it, set `ADMIN_BIND=0.0.0.0`.
+
+## Problems
+
+- **Setup refuses because something of the existing installation is missing**: it is protecting a library it cannot see, often on an unplugged drive. Use `--ignore-previous` only when the user confirms they want to go on without the old library or settings.
+- **Docker Desktop is not available in WSL**: turn on Settings > Resources > WSL integration for the distribution.
+- **"the VPN did not connect"**: the details in `vpn.env` are wrong or expired (a Proton key lasts a year), or the provider is down. `docker compose logs gluetun` says more. Torrents stay blocked meanwhile.
+- **All apps but Jellyfin and Seerr are unhealthy**: the VPN container restarted and they lost their network, which is the safe outcome. Run `./setup.sh`.
+- **"could reach the internet without the VPN"**: setup stopped the apps in the VPN zone on purpose. Do not start them. Find out what changed in gluetun first.
+- **An app is unhealthy**: `docker compose logs --tail 50 <service>`.
+- **"rejected the login in .env"**: the password was changed in the app but not in `.env`, or the reverse. See Admin password above.
+- **An update keeps being undone**: `update.log` shows which step failed. Often an app's API has changed. Read the app's API description and fix `scripts/configure.py`.
+- **Other devices cannot reach Jellyfin**: run `./setup.sh --status`. Then check, in order: the computer is awake, the device is on the same Wi-Fi and not a guest network, the Proton VPN app allows LAN connections, and Windows Firewall allows Docker Desktop on private networks.
+- **Playback stutters while transcoding**: Docker Desktop cannot use the AMD or Intel GPU for this. Prefer clients that play the file directly.
+
+Do not delete `config/`, `data/` or `.env`, or run `docker compose down -v`, unless the user asks. They hold the library, watch history and keys.
+
+## Keep it repeatable
+
+Do not install or configure anything by hand. Add the step to `setup.sh` or `scripts/configure.py`, keep it safe to re-run, apply it by running `./setup.sh`, and update this file and `README.md` in the same change. When the user makes a new design decision, add it to "Decisions to keep".
+
+**Every design change includes a review of `docs/design.md`.** The user requires this. A design change is anything that alters which apps there are, what can reach what, the VPN, logins, files, setup steps or updates. Before calling it done or committing:
+
+1. Reread the whole document, not only the part you edited, and compare each statement with `docker-compose.yml`, `gluetun/`, `setup.sh` and `scripts/`.
+2. Check both diagrams the same way: every app, boundary and arrow.
+3. If a diagram changed, render it and look at the result.
+4. Tell the user what you corrected, or that it was already right.

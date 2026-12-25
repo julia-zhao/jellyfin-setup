@@ -1,0 +1,214 @@
+# Run ./setup.sh rather than `docker compose up`: it creates .env, which every
+# ${VAR} below comes from, and then connects the apps to each other.
+#
+# Sonarr, Radarr and Lidarr mount the whole DATA_DIR at /data, so finished
+# downloads are hardlinked into the library instead of copied.
+
+name: jellyfin-setup
+
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "3" }
+  # Nothing in a container can gain more rights than it started with.
+  security_opt: [no-new-privileges:true]
+
+# Every app that searches, downloads or manages downloads. They have no network of
+# their own: they live in gluetun's, whose firewall blocks everything outside the
+# tunnel. So nothing set in an app can make it contact a torrent site from home,
+# and a dropped VPN means no connection.
+x-vpn-zone: &vpn-zone
+  profiles: [torrents]
+  network_mode: service:gluetun
+  depends_on:
+    gluetun:
+      condition: service_healthy
+  # These images start as root, switch to PUID, and need only this much to do so.
+  cap_drop: [ALL]
+  cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID, SETUID]
+
+x-lsio-env: &lsio-env
+  PUID: ${PUID}
+  PGID: ${PGID}
+  TZ: ${TZ}
+  UMASK: "002"
+
+x-healthcheck: &healthcheck
+  interval: 10s
+  timeout: 5s
+  retries: 30
+  # The first start creates the databases, which can take minutes on a slow disk.
+  start_period: 10m
+
+services:
+  jellyfin:
+    <<: *common
+    cap_drop: [ALL]
+    image: jellyfin/jellyfin:latest
+    # The name devices show in their server list.
+    hostname: Jellyfin
+    user: ${PUID}:${PGID}
+    environment:
+      TZ: ${TZ}
+      # The address Jellyfin gives to apps that look for a server by themselves.
+      JELLYFIN_PublishedServerUrl: http://${LAN_ADDRESS}:8096
+    ports:
+      - ${MEDIA_BIND}:8096:8096
+      - ${MEDIA_BIND}:7359:7359/udp
+    volumes:
+      - ${CONFIG_DIR}/jellyfin:/config
+      - ${CONFIG_DIR}/jellyfin-cache:/cache
+      - ${DATA_DIR}/media:/data/media
+
+  seerr:
+    <<: *common
+    cap_drop: [ALL]
+    image: ghcr.io/seerr-team/seerr:latest
+    init: true
+    user: ${PUID}:${PGID}
+    environment:
+      TZ: ${TZ}
+      API_KEY: ${SEERR_API_KEY}
+    ports:
+      - ${MEDIA_BIND}:5055:5055
+    volumes:
+      - ${CONFIG_DIR}/seerr:/app/config
+    healthcheck:
+      <<: *healthcheck
+      test: wget -qO /dev/null http://localhost:5055/api/v1/status || exit 1
+
+  # The VPN zone starts here. setup.sh turns the "torrents" profile on once vpn.env
+  # is filled in; until then neither gluetun nor any app below it starts.
+  gluetun:
+    <<: *common
+    profiles: [torrents]
+    image: qmcgaw/gluetun:latest
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    # Holds the provider name and credentials.
+    env_file: vpn.env
+    volumes:
+      # Two extra rules. When a tunnel collapses, open connections still carry its
+      # address and must not carry on over the normal network. And Jellyfin and
+      # Seerr, which the home network can reach, get to Sonarr and Radarr only.
+      - ./gluetun/post-rules.txt:/iptables/post-rules.txt:ro
+      - ./gluetun/port.sh:/port.sh:ro
+      # Written by setup. port.sh logs in to qBittorrent with it.
+      - ${CONFIG_DIR}/gluetun/qbittorrent-login:/qbittorrent-login:ro
+    environment:
+      TZ: ${TZ}
+      VPN_INTERFACE: tun0
+      # Set here because these win over vpn.env, where they could open a way
+      # around the VPN.
+      FIREWALL_ENABLED_DISABLING_IT_SHOOTS_YOU_IN_YOUR_FOOT: "on"
+      FIREWALL_OUTBOUND_SUBNETS: ""
+      # Only used when vpn.env turns port forwarding on.
+      VPN_PORT_FORWARDING_UP_COMMAND: /bin/sh /port.sh up {{PORT}}
+      VPN_PORT_FORWARDING_DOWN_COMMAND: /bin/sh /port.sh down
+    ports:
+      - ${ADMIN_BIND}:8080:8080
+      - ${ADMIN_BIND}:9696:9696
+      - ${ADMIN_BIND}:8989:8989
+      - ${ADMIN_BIND}:7878:7878
+      - ${ADMIN_BIND}:8686:8686
+      - ${ADMIN_BIND}:6767:6767
+    networks:
+      # Only one network: post-rules.txt relies on the normal connection being eth0.
+      default:
+        # The apps in the VPN zone are reached by these names.
+        aliases: [qbittorrent, prowlarr, sonarr, radarr, lidarr, bazarr]
+    healthcheck:
+      interval: 10s
+      timeout: 10s
+      retries: 6
+      start_period: 30s
+
+  qbittorrent:
+    <<: [*common, *vpn-zone]
+    image: lscr.io/linuxserver/qbittorrent:latest
+    environment:
+      <<: *lsio-env
+      WEBUI_PORT: 8080
+    volumes:
+      - ${CONFIG_DIR}/qbittorrent:/config
+      - ${DATA_DIR}/torrents:/data/torrents
+    healthcheck:
+      <<: *healthcheck
+      retries: 3
+      # The tunnel must exist too: if gluetun was restarted on its own, this
+      # container is left without any network until it restarts as well.
+      test: test -e /sys/class/net/tun0 && curl -fso /dev/null http://localhost:8080 || exit 1
+
+  prowlarr:
+    <<: [*common, *vpn-zone]
+    image: lscr.io/linuxserver/prowlarr:latest
+    environment:
+      <<: *lsio-env
+      PROWLARR__AUTH__APIKEY: ${PROWLARR_API_KEY}
+      PROWLARR__LOG__ANALYTICSENABLED: "false"
+    volumes:
+      - ${CONFIG_DIR}/prowlarr:/config
+    healthcheck:
+      <<: *healthcheck
+      retries: 3
+      test: test -e /sys/class/net/tun0 && curl -fso /dev/null http://localhost:9696/ping || exit 1
+
+  sonarr:
+    <<: [*common, *vpn-zone]
+    image: lscr.io/linuxserver/sonarr:latest
+    environment:
+      <<: *lsio-env
+      SONARR__AUTH__APIKEY: ${SONARR_API_KEY}
+      SONARR__LOG__ANALYTICSENABLED: "false"
+    volumes:
+      - ${CONFIG_DIR}/sonarr:/config
+      - ${DATA_DIR}:/data
+    healthcheck:
+      <<: *healthcheck
+      retries: 3
+      test: test -e /sys/class/net/tun0 && curl -fso /dev/null http://localhost:8989/ping || exit 1
+
+  radarr:
+    <<: [*common, *vpn-zone]
+    image: lscr.io/linuxserver/radarr:latest
+    environment:
+      <<: *lsio-env
+      RADARR__AUTH__APIKEY: ${RADARR_API_KEY}
+      RADARR__LOG__ANALYTICSENABLED: "false"
+    volumes:
+      - ${CONFIG_DIR}/radarr:/config
+      - ${DATA_DIR}:/data
+    healthcheck:
+      <<: *healthcheck
+      retries: 3
+      test: test -e /sys/class/net/tun0 && curl -fso /dev/null http://localhost:7878/ping || exit 1
+
+  lidarr:
+    <<: [*common, *vpn-zone]
+    image: lscr.io/linuxserver/lidarr:latest
+    environment:
+      <<: *lsio-env
+      LIDARR__AUTH__APIKEY: ${LIDARR_API_KEY}
+      LIDARR__LOG__ANALYTICSENABLED: "false"
+    volumes:
+      - ${CONFIG_DIR}/lidarr:/config
+      - ${DATA_DIR}:/data
+    healthcheck:
+      <<: *healthcheck
+      retries: 3
+      test: test -e /sys/class/net/tun0 && curl -fso /dev/null http://localhost:8686/ping || exit 1
+
+  bazarr:
+    <<: [*common, *vpn-zone]
+    image: lscr.io/linuxserver/bazarr:latest
+    environment: *lsio-env
+    volumes:
+      - ${CONFIG_DIR}/bazarr:/config
+      - ${DATA_DIR}/media:/data/media
+    healthcheck:
+      <<: *healthcheck
+      retries: 3
+      test: test -e /sys/class/net/tun0 && curl -so /dev/null http://localhost:6767 || exit 1

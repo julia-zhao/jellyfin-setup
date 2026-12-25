@@ -1,0 +1,13 @@
+# Written by setup.sh or filled in by you: passwords, API keys, app data, media
+# The * also covers copies, such as vpn.env.bak. Only the empty template is shared.
+.env*
+vpn.env*
+!vpn.env.example
+.setup-state.json
+.setup-state.tmp
+.setup.lock
+/update.log*
+/backups/
+/config/
+/data/
+__pycache__/

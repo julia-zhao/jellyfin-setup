@@ -134,19 +134,22 @@ CONFIG_DIR/<app>             each app's settings and database
 
 `setup.sh` is the only entry point, and it can be run again at any time.
 
-1. `state.py guard` stops if a library or settings recorded earlier are missing, before anything changes.
-2. It starts Docker, fills in missing values in `.env`, and creates the folders.
-3. `docker compose up` starts the containers and waits until they are healthy.
-4. It checks that the VPN zone cannot use the normal connection.
-5. `configure.py connect` sets up logins, including the viewer login, and connections through each app's API.
-6. `state.py record` writes the setup file.
-7. `host.py schedule` turns the weekly update on, or off if `AUTO_UPDATE=off`.
+1. It checks that every tool it calls is installed and recent enough, and installs missing ones where it can. Docker is started in step 3.
+2. `state.py guard` stops if a library or settings recorded earlier are missing, before anything changes.
+3. It starts Docker, fills in missing values in `.env`, and creates the folders.
+4. `docker compose up` starts the containers and waits until they are healthy.
+5. It checks that the VPN zone cannot use the normal connection.
+6. `configure.py connect` sets up logins, including the viewer login, and connections through each app's API.
+7. `state.py record` writes the setup file.
+8. `host.py schedule` turns the weekly update on, or off if `AUTO_UPDATE=off`.
 
 | File (none are in git) | Holds | If lost |
 | --- | --- | --- |
 | `.env` | Settings, login, API keys | Restore it, or start over with new app settings |
 | `vpn.env` | VPN credentials | Fill it in again |
 | `.setup-state.json` | What was installed, where and when | Run `./setup.sh` |
+
+`./setup.sh --save-logins` can copy the two logins from `.env` to 1Password. It runs only when asked for, and the server never needs 1Password. The API keys and VPN key are not copied.
 
 Back up `.env`, `vpn.env` and `CONFIG_DIR`. `backups/` only holds copies from before updates, on the same drive.
 

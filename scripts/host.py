@@ -136,9 +136,9 @@ WantedBy=timers.target
 }
 
 
-def succeeds(command):
+def succeeds(command, timeout=60):
     try:
-        return not subprocess.run(command, stdout=subprocess.DEVNULL, timeout=60).returncode
+        return not subprocess.run(command, stdout=subprocess.DEVNULL, timeout=timeout).returncode
     except (OSError, subprocess.TimeoutExpired):
         return False
 

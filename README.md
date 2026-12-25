@@ -10,7 +10,7 @@ Media goes in `data/` inside this repo. To use another drive, run `./setup.sh --
 
 `./setup.sh --status` shows whether the server is installed, where its media is, how many files are there, and anything missing or stopped. Setup remembers this in `.setup-state.json`. If the media folder it recorded is gone, for example because a drive is unplugged, it stops instead of starting an empty library.
 
-It needs Linux, or Windows with WSL 2 and [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/). On Linux it installs Docker if it is missing.
+It needs Linux, or Windows with WSL 2 and [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/). Setup first checks that everything it needs is there. On Linux it installs Docker if it is missing, and on Ubuntu and Debian also any missing tools.
 
 ## After setup
 
@@ -42,6 +42,10 @@ To keep it reliable:
 - **Start Docker Desktop with Windows,** in its settings.
 - **Reserve the computer's address** in your router's settings, so that it stays the same. If it changes, run `./setup.sh` again.
 - **Proton VPN app on the same computer:** the server does not need it, as it has its own connection. If you use it anyway, turn on "Allow LAN connections" in its settings, or other devices may lose the server.
+
+## Save the logins in 1Password
+
+`./setup.sh --save-logins` saves both logins to your personal vault, and updates the admin one if you change it later. It needs the 1Password app with "Integrate with 1Password CLI" turned on under Settings > Developer. On Windows it installs 1Password's command-line tool if that is missing. The passwords are not shown on screen.
 
 ## Updates
 

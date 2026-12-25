@@ -6,6 +6,7 @@
 #   ./setup.sh --data-dir /mnt/e/media
 #   ./setup.sh --status             show what is installed; changes nothing
 #   ./setup.sh --update             update the apps now; undone if that breaks them
+#   ./setup.sh --save-logins        save both logins in 1Password
 #   ./setup.sh --ignore-previous    set up even if the earlier library is missing
 set -euo pipefail
 
@@ -22,15 +23,47 @@ while (($#)); do
   case "$1" in
     --data-dir) [[ -n "${2:-}" ]] || die "--data-dir needs a path"; DATA_DIR_ARG="$2"; shift 2 ;;
     --status) exec python3 scripts/state.py status ;;
+    --save-logins) exec python3 scripts/save_logins.py ;;
     --update) shift; exec bash scripts/update.sh "$@" ;;
     --ignore-previous) IGNORE_PREVIOUS=true; shift ;;
-    -h|--help) sed -n '2,9s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 0 ;;
     *) die "unknown option: $1 (see --help)" ;;
   esac
 done
 
 [[ "$(uname -s)" == Linux ]] || die "run this on Linux, or inside WSL on Windows"
 ((EUID != 0)) || die "run this as your normal user, not root"
+
+is_wsl() { grep -qi microsoft /proc/version; }
+
+# Everything the scripts call besides Docker, as command:package. Checked before
+# anything else, and all at once, so that nothing fails halfway for lack of a tool.
+check_tools() {
+  local pair missing=() packages=()
+  for pair in python3:python3 curl:curl flock:util-linux mountpoint:util-linux tar:tar gzip:gzip \
+    find:findutils xargs:findutils realpath:coreutils sed:sed grep:grep; do
+    command -v "${pair%%:*}" >/dev/null && continue
+    missing+=("${pair%%:*}")
+    [[ " ${packages[*]-} " == *" ${pair##*:} "* ]] || packages+=("${pair##*:}")
+  done
+  if ((${#missing[@]})); then
+    echo "Missing: ${missing[*]}"
+    # Only with someone there to type the password, so never from the schedule.
+    if command -v apt-get >/dev/null && command -v sudo >/dev/null && [[ -t 0 ]]; then
+      echo "Installing ${packages[*]} (asks for your sudo password)..."
+      sudo apt-get update -qq && sudo apt-get install -y "${packages[@]}" || die "could not install: ${packages[*]}"
+    else
+      die "install these packages, then run ./setup.sh again: ${packages[*]}"
+    fi
+  fi
+  python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' ||
+    die "Python 3.8 or newer is needed, but this is $(python3 --version)"
+  if is_wsl; then
+    command -v powershell.exe >/dev/null ||
+      die "WSL cannot start Windows programs. Check that /etc/wsl.conf does not turn off [interop], then run 'wsl --shutdown' in PowerShell."
+  fi
+}
+check_tools
 
 # One at a time. An update runs this script too, and already holds the lock. With -o
 # the lock is not passed on, because a helper that Docker leaves running would keep it.
@@ -40,8 +73,6 @@ if [[ -z "${SETUP_LOCKED:-}" ]]; then
   ((code != 75)) || die "setup or an update is already running"
   exit "$code"
 fi
-
-is_wsl() { grep -qi microsoft /proc/version; }
 
 wait_for_docker() {
   local deadline=$((SECONDS + 180))
@@ -178,13 +209,14 @@ link_skill() {
 }
 
 step "Checking requirements"
-command -v python3 >/dev/null || die "python3 is missing. Install it with: sudo apt-get install python3"
-command -v curl >/dev/null || die "curl is missing. Install it with: sudo apt-get install curl"
 # Before anything changes, so that a refusal leaves the installation as it was.
 [[ "$IGNORE_PREVIOUS" == true ]] || python3 scripts/state.py guard "$DATA_DIR_ARG"
 ensure_docker
-docker compose version >/dev/null 2>&1 || die "Docker Compose v2 is missing"
-echo "Docker is running."
+compose="$(docker compose version --short 2>/dev/null)" || die "Docker Compose is missing. Update Docker, or install its docker-compose-plugin package."
+compose="${compose#v}"
+[[ "$(printf '%s\n' 2.15.0 "$compose" | sort -V | head -n 1)" == 2.15.0 ]] ||
+  die "Docker Compose 2.15 or newer is needed, but this is $compose. Update Docker."
+echo "All tools are there. Docker is running."
 
 step "Preparing settings and folders"
 write_env

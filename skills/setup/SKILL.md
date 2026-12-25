@@ -24,11 +24,12 @@ The user settled these. Follow them in every change, and ask before going agains
 
 ## Files
 
-- `setup.sh`: the one entry point. Starts or installs Docker, writes `.env`, creates folders, starts the containers, connects the apps, links this skill. Safe to re-run.
+- `setup.sh`: the one entry point. Checks for every tool the scripts call (`check_tools`; add new ones there), starts or installs Docker, writes `.env`, creates folders, starts the containers, connects the apps, links this skill. Safe to re-run.
 - `scripts/configure.py`: configures every app through its API. Called by `setup.sh`.
 - `scripts/update.sh`: the updater, behind `./setup.sh --update`. Backs up `config/` to `backups/`, updates, and undoes it all if setup then fails. Logs to `update.log`.
 - `docker-compose.yml`: all services. gluetun (the VPN) and every app but Jellyfin and Seerr are in the `torrents` profile, which setup turns on through `COMPOSE_PROFILES` in `.env` once `vpn.env` is filled in.
 - `docs/design.md`: how the parts fit together, with a network diagram. Read it before changing the structure.
+- `scripts/save_logins.py`: saves both logins in 1Password, behind `./setup.sh --save-logins`. Only runs when asked for.
 - `scripts/host.py`: finds this computer's home address and things that take the server offline, such as sleep. Also makes the update schedule: a Windows scheduled task in WSL, a systemd user timer on Linux.
 - `gluetun/`: two extra firewall rules, and the script that passes Proton's port to qBittorrent.
 - `scripts/state.py`: writes and checks the setup file, `.setup-state.json`, which records when setup last succeeded, where media and app settings are, and which services belong to it. Do not edit that file by hand.
@@ -64,6 +65,7 @@ The user settled these. Follow them in every change, and ask before going agains
 7. Tell the user what is left for them:
    - **Add indexers** in Prowlarr (http://localhost:9696, Indexers > Add Indexer). It is only available once the VPN is set up, and nothing can be found until there is one. Prowlarr passes them to the other apps. Let the user choose; do not pick sites for them.
    - Logins, both in `.env`: `VIEWER_USER` and `VIEWER_PASSWORD` for TVs, phones and other people, `ADMIN_USER` and `ADMIN_PASSWORD` for managing every app on this computer. Viewer requests in Seerr wait for approval by the admin.
+   - Offer `./setup.sh --save-logins` if they use 1Password. They approve it in the app themselves. Do not print the logins in the chat instead.
    - Updates run weekly. Pass on the note about an outdated Docker Desktop if setup prints it; the user has to update that themselves.
    - Optional: more subtitle providers in Bazarr. The preset ones need no account.
    - The addresses for other devices, which setup prints, and every `Note:` line (sleep, autostart, public network). Offer to change the sleep setting; do not change it without asking.

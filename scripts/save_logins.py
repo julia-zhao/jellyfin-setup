@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Save the two logins from .env in 1Password (./setup.sh --save-logins).
+
+It uses 1Password's command-line tool, which asks you to approve through the
+1Password app. In WSL that has to be the Windows version of the tool, because only
+that one can talk to the app. Passwords go through its standard input, never as
+arguments, which other programs could read.
+"""
+
+import json
+import shutil
+import subprocess
+import sys
+
+import host
+from state import read_env
+
+TAG = "jellyfin-setup"
+TURN_ON = """In the 1Password app, turn on Windows Hello under Settings > Security, and
+"Integrate with 1Password CLI" under Settings > Developer. Keep the app open and unlocked."""
+
+
+def find_tool():
+    if not host.is_wsl():
+        return shutil.which("op")
+    found = shutil.which("op.exe")
+    if not found:
+        # Windows programs installed since WSL started are not on its PATH yet.
+        command = (
+            "$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + "
+            "[Environment]::GetEnvironmentVariable('Path', 'User'); (Get-Command op.exe).Source"
+        )
+        path = host.output(["powershell.exe", "-NoProfile", "-Command", command])
+        found = shutil.which(host.output(["wslpath", "-u", path])) if path else None
+    return found
+
+
+def install_tool():
+    if not host.is_wsl():
+        sys.exit(
+            "Error: 1Password's command-line tool is missing. Install it, then run this again: "
+            "https://developer.1password.com/docs/cli/get-started/"
+        )
+    app = 'Test-Path "$env:LOCALAPPDATA\\1Password","$env:ProgramFiles\\1Password"'
+    if "True" not in host.output(["powershell.exe", "-NoProfile", "-Command", app]):
+        sys.exit(
+            "Error: the 1Password app is missing. Install it, sign in, then run this again: "
+            "https://1password.com/downloads/windows"
+        )
+    print("Installing 1Password's command-line tool on Windows...", flush=True)
+    host.succeeds(
+        ["winget.exe", "install", "--exact", "--id", "AgileBits.1Password.CLI", "--source", "winget",
+         "--accept-source-agreements", "--accept-package-agreements", "--disable-interactivity"],
+        timeout=300,
+    )  # fmt: skip
+    return find_tool() or sys.exit(
+        "Error: that did not work. In PowerShell, run: winget install AgileBits.1Password.CLI"
+    )
+
+
+def op(*arguments, item=None):
+    """Run the tool and return its JSON answer. Its output is never printed."""
+    text = json.dumps(item).encode() if item else None
+    source = {"input": text} if text else {"stdin": subprocess.DEVNULL}
+    try:
+        result = subprocess.run(
+            [TOOL, *arguments, "--format", "json"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180, **source,
+        )  # fmt: skip
+    except subprocess.TimeoutExpired:
+        sys.exit("Error: 1Password did not answer. Unlock its app, then try again and approve the request.")
+    if result.returncode:
+        reason = result.stderr.decode(errors="replace").strip()
+        for password in (ENV["ADMIN_PASSWORD"], ENV["VIEWER_PASSWORD"]):
+            reason = reason.replace(password, "(hidden)")
+        sys.exit(
+            f"Error: 1Password refused: {reason.splitlines()[0] if reason else 'no reason given'}\n{TURN_ON}"
+        )
+    return json.loads(result.stdout.decode() or "null")
+
+
+def login(title, username, password, addresses):
+    return {
+        "title": title,
+        "category": "LOGIN",
+        "tags": [TAG],
+        "urls": [{"href": href, "primary": n == 0} for n, href in enumerate(addresses)],
+        "fields": [
+            {"id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": username},
+            {"id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": password},
+        ],
+    }  # fmt: skip
+
+
+def save(item, update):
+    title = item["title"]
+    same = [i for i in op("item", "list", "--tags", TAG) or [] if i["title"] == title]
+    if not same:
+        op("item", "create", "-", item=item)
+        print(f"  {title}: saved")
+        return
+    if not update:
+        print(f"  {title}: already there, left as it is")
+        return
+    # Only the login itself is replaced, so notes and changes made in 1Password stay.
+    saved = op("item", "get", same[0]["id"])
+    wanted = {field["id"]: field["value"] for field in item["fields"]}
+    changed = False
+    for field in saved["fields"]:
+        if field["id"] in wanted and field.get("value") != wanted[field["id"]]:
+            field["value"] = wanted[field["id"]]
+            changed = True
+    if changed:
+        op("item", "edit", same[0]["id"], item=saved)
+    print(f"  {title}: {'updated' if changed else 'already up to date'}")
+
+
+if __name__ == "__main__":
+    ENV = read_env()
+    if "VIEWER_PASSWORD" not in ENV:
+        sys.exit("Error: there are no logins yet. Run ./setup.sh first.")
+    TOOL = find_tool() or install_tool()
+    lan = ENV["LAN_ADDRESS"]
+    print("Saving to 1Password. Approve the request if it shows one.")
+    ports = (8096, 5055, 9696, 8989, 7878, 8686, 6767, 8080)
+    admin = login(
+        "Home server (admin)", ENV["ADMIN_USER"], ENV["ADMIN_PASSWORD"],
+        [f"http://localhost:{port}" for port in ports],
+    )  # fmt: skip
+    viewer = login(
+        "Home server (viewer)", ENV["VIEWER_USER"], ENV["VIEWER_PASSWORD"],
+        [f"http://{lan}:8096", f"http://{lan}:5055"],
+    )  # fmt: skip
+    save(admin, update=True)
+    # .env only holds the first viewer password. It may have been changed in Jellyfin.
+    save(viewer, update=False)

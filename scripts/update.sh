@@ -14,10 +14,12 @@ SCHEDULED=false
 say() { printf '%s  %s\n' "$(date '+%F %T')" "$*"; }
 env_get() { sed -n "s/^$1=//p" .env | tail -n 1; }
 
-exec 9>.setup.lock
-if ! flock -n 9; then
-  echo "Setup or an update is already running." >&2
-  exit 1
+# The same lock as in setup.sh, which explains -o.
+if [[ -z "${SETUP_LOCKED:-}" ]]; then
+  code=0
+  SETUP_LOCKED=1 flock -n -o -E 75 .setup.lock bash scripts/update.sh "$@" || code=$?
+  ((code != 75)) || echo "Setup or an update is already running." >&2
+  exit "$code"
 fi
 (umask 077; touch update.log)
 if [[ "$SCHEDULED" == true ]]; then

@@ -15,6 +15,7 @@ cd "$REPO_DIR"
 step() { printf '\n==> %s\n' "$*"; }
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
+ARGS=("$@")
 DATA_DIR_ARG=""
 IGNORE_PREVIOUS=false
 while (($#)); do
@@ -31,10 +32,13 @@ done
 [[ "$(uname -s)" == Linux ]] || die "run this on Linux, or inside WSL on Windows"
 ((EUID != 0)) || die "run this as your normal user, not root"
 
-# An update runs this script too, and already holds the lock.
-if [[ -z "${UPDATE_RUNNING:-}" ]]; then
-  exec 9>.setup.lock
-  flock -n 9 || die "setup or an update is already running"
+# One at a time. An update runs this script too, and already holds the lock. With -o
+# the lock is not passed on, because a helper that Docker leaves running would keep it.
+if [[ -z "${SETUP_LOCKED:-}" ]]; then
+  code=0
+  SETUP_LOCKED=1 flock -n -o -E 75 .setup.lock "$REPO_DIR/setup.sh" ${ARGS[@]+"${ARGS[@]}"} || code=$?
+  ((code != 75)) || die "setup or an update is already running"
+  exit "$code"
 fi
 
 is_wsl() { grep -qi microsoft /proc/version; }

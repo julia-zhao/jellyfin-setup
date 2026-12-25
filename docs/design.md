@@ -106,11 +106,11 @@ Everything that searches, downloads or manages downloads runs in the VPN zone. S
 
 | If | Then |
 | --- | --- |
-| The VPN drops | Transfers stall. gluetun keeps reconnecting, and transfers resume by themselves. |
+| The VPN drops | Transfers stall. gluetun notices within a few minutes and reconnects, and transfers resume by themselves. |
 | The gluetun container restarts | The other apps in the zone have no network and show as unhealthy. `./setup.sh` repairs it. |
 | `vpn.env` is wrong | Setup stops with an error, and no app in the zone starts |
 
-**Listening port.** Proton hands out a port that lets more peers connect. gluetun runs `gluetun/port.sh` to pass it to qBittorrent, and again after each reconnect. It logs in with a file that setup writes. Sharing the network is not enough to control qBittorrent: only Sonarr, Radarr and Lidarr are also given its login.
+**Listening port.** Proton hands out a port that lets more peers connect. gluetun runs `gluetun/port.sh` to pass it to qBittorrent, and again after each reconnect. The script then makes qBittorrent look for peers again, which it does not do by itself after a drop. It logs in with a file that setup writes. Sharing the network is not enough to control qBittorrent: only Sonarr, Radarr and Lidarr are also given its login.
 
 What the VPN does not cover:
 

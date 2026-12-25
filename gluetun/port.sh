@@ -31,9 +31,23 @@ while :; do
   [ "$tries" -gt 0 ] || { echo "qBittorrent did not answer"; exit 0; }
   sleep 5
 done
-if wget -q -T 5 -t 2 -O /dev/null --load-cookies "$cookies" \
-  --post-data "json=$settings" "$api/app/setPreferences"; then
-  echo "qBittorrent port setting: $*"
-else
+call() { wget -q -T 5 -t 2 -O - --load-cookies "$cookies" --post-data "$2" "$api/$1"; }
+
+if ! call app/setPreferences "json=$settings"; then
   echo "qBittorrent did not take the port setting"
+  exit 0
+fi
+echo "qBittorrent port setting: $*"
+
+# After moving back to the tunnel, qBittorrent keeps its torrents but does not look
+# for peers again, so they would stay at 0. Restarting DHT and asking the trackers
+# again gets them going. DHT stays off if it was turned off.
+if [ "$1" = up ]; then
+  if call app/preferences "" | grep -q '"dht":true'; then
+    call app/setPreferences 'json={"dht":false}'
+    sleep 2
+    call app/setPreferences 'json={"dht":true}'
+  fi
+  call torrents/reannounce hashes=all
+  echo "qBittorrent is looking for peers again"
 fi

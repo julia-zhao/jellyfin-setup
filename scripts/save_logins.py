@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Save the four logins from .env in 1Password (./setup.sh --save-logins).
+"""Save the four logins and what the backup needs from .env in 1Password (./setup.sh --save-logins).
 
 It uses 1Password's command-line tool, which asks you to approve through the
 1Password app. In WSL that has to be the Windows version of the tool, because only
@@ -16,7 +16,7 @@ import host
 from state import read_env
 
 TAG = "home-media-server"
-PASSWORDS = ("ADMIN_PASSWORD", "DOWNLOADS_PASSWORD", "QBITTORRENT_PASSWORD", "VIEWER_PASSWORD")
+PASSWORDS = ("ADMIN_PASSWORD", "DOWNLOADS_PASSWORD", "QBITTORRENT_PASSWORD", "VIEWER_PASSWORD", "BACKUP_PASSWORD")
 # Jellyfin, Seerr, Calibre-Web. The other two groups have admin passwords of their own.
 MEDIA_PORTS = (8096, 5055, 8083)
 VPN_PORTS = (9696, 8989, 7878, 8686, 6767)
@@ -152,8 +152,13 @@ if __name__ == "__main__":
         "Home server (viewer)", ENV["VIEWER_USER"], ENV["VIEWER_PASSWORD"],
         [f"http://{lan}:8096", f"http://{lan}:5055", f"http://{lan}:8083"],
     )  # fmt: skip
+    backup = login("Home server (backup password)", "backup in Google Drive", ENV["BACKUP_PASSWORD"], [])
     save(admin, update=True)
     save(downloads, update=True)
     save(qbittorrent, update=True)
+    save(backup, update=True)
+    if ENV.get("GOOGLE_CLIENT_SECRET"):
+        title = "Home server (Google client for the backup)"
+        save(login(title, ENV["GOOGLE_CLIENT_ID"], ENV["GOOGLE_CLIENT_SECRET"], []), update=True)
     # .env only holds the first viewer password. It may have been changed in Jellyfin.
     save(viewer, update=False)

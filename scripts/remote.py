@@ -14,21 +14,13 @@ import sys
 import time
 from datetime import datetime
 
+import backup
+import configure_env
 import host
-from state import ENV_FILE, REPO, read_env
+from state import REPO, read_env
 
 PORTS = ((8096, "Jellyfin"), (5055, "Seerr"), (8083, "Calibre-Web"))
 USAGE = "Error: use ./setup.sh --remote on, --remote on 14d (ends after 14 days), or --remote off"
-
-
-def write_env(**changes):
-    """Set lines in .env. None removes one."""
-    lines = [line for line in ENV_FILE.read_text().splitlines() if line.split("=", 1)[0] not in changes]
-    lines += [f"{key}={value}" for key, value in changes.items() if value is not None]
-    new = ENV_FILE.with_name(".env.remote")
-    with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as file:
-        file.write("\n".join(lines) + "\n")
-    new.replace(ENV_FILE)
 
 
 def profiles(remote):
@@ -56,7 +48,7 @@ def stay_awake():
     host.windows.cache_clear()
     before = host.windows().get("sleep")
     if before:
-        write_env(SLEEP_BEFORE_REMOTE=before)
+        configure_env.write(SLEEP_BEFORE_REMOTE=before)
         if set_sleep(0):
             print("This computer stays awake while remote access is on.")
         else:
@@ -74,7 +66,7 @@ def restore_sleep():
             print("Warning: could not turn sleep back on. It is tried again on the next --remote off.")
             return
         print(f"This computer sleeps after {int(before) // 60} minutes again.")
-    write_env(SLEEP_BEFORE_REMOTE=None)
+    configure_env.write(SLEEP_BEFORE_REMOTE=None)
 
 
 def tailscale():
@@ -132,13 +124,13 @@ def on(days):
     until = int(time.time()) + days * 86400 if days else None
     folder = os.path.join(read_env()["CONFIG_DIR"], "tailscale")
     os.makedirs(folder, mode=0o700, exist_ok=True)
-    write_env(REMOTE_ACCESS="on", REMOTE_UNTIL=until, COMPOSE_PROFILES=profiles(True))
+    configure_env.write(REMOTE_ACCESS="on", REMOTE_UNTIL=until, COMPOSE_PROFILES=profiles(True))
     if compose("up", "-d", "--wait", "tailscale").returncode:
         off()
         sys.exit("Error: Tailscale did not start, so remote access is off again.")
     stay_awake()
     # The daily check also cleans up after the end date.
-    host.schedule(bool(until) or read_env().get("AUTO_UPDATE") != "off")
+    backup.update_schedule()
     if not sign_in():
         sys.exit("Not connected yet. Sign in, then check with ./setup.sh --status, or run the same command again.")
     print(summary()[0])
@@ -151,9 +143,9 @@ def off():
     # The container goes first, and the setting last, so that a failure is not hidden.
     if compose("rm", "--stop", "--force", "tailscale").returncode:
         sys.exit("Error: could not stop Tailscale, so remote access may still be on. Is Docker running?")
-    write_env(REMOTE_ACCESS="off", REMOTE_UNTIL=None, COMPOSE_PROFILES=profiles(False))
+    configure_env.write(REMOTE_ACCESS="off", REMOTE_UNTIL=None, COMPOSE_PROFILES=profiles(False))
     restore_sleep()
-    host.schedule(read_env().get("AUTO_UPDATE") != "off")
+    backup.update_schedule()
     print("Remote access is off.")
 
 

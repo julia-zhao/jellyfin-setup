@@ -111,7 +111,7 @@ def outside_vpn():
     return [
         service
         for service, _, network in apps
-        if service not in ("jellyfin", "seerr", "calibre-web", "tailscale", "gluetun") and network not in allowed
+        if service not in ("jellyfin", "seerr", "calibre-web", "homepage", "tailscale", "gluetun") and network not in allowed
     ]
 
 
@@ -171,7 +171,7 @@ def status():
         for service in state["services"]:
             if service not in running:
                 problems.append(f"{service} is not running")
-            elif "unhealthy" in running[service] or "Restarting" in running[service]:
+            elif any(word in running[service] for word in ("unhealthy", "Restarting", "Paused")):
                 problems.append(f"{service}: {running[service]}")
         for service in outside_vpn() if running else ():
             problems.append(f"{service} is running outside the VPN. Stop it: docker stop home-media-server-{service}-1")
@@ -198,12 +198,13 @@ def status():
             problems.append(f"Jellyfin does not answer at this computer's home address, {lan}")
         if env.get("LAN_ADDRESS") not in (None, lan):
             problems.append(f"this computer's home address changed from {env['LAN_ADDRESS']} to {lan}")
-    import remote  # Not at the top, as it needs this file.
+    import backup  # Not at the top, as they need this file.
+    import remote
 
-    line, problem = remote.summary()
-    lines.append(line)
-    if problem:
-        problems.append(problem)
+    for line, problem in (backup.summary(), remote.summary()):
+        lines.append(line)
+        if problem:
+            problems.append(problem)
     lines += [f"Note: {note}" for note in host.notes()]
 
     print("Status: needs attention" if problems else "Status: installed")
@@ -211,7 +212,7 @@ def status():
     if state.get("downloads_enabled"):
         print("Downloads: on. Every app that searches or downloads runs behind the VPN")
     else:
-        print("Downloads: off, and only Jellyfin, Seerr and Calibre-Web run, until vpn.env is filled in and ./setup.sh is run")
+        print("Downloads: off, and only Jellyfin, Seerr, Calibre-Web and Homepage run, until vpn.env is filled in and ./setup.sh is run")
     print(f"App settings: {config_dir}")
     print(f"Media: {data_dir}")
     for line in lines:
@@ -272,8 +273,9 @@ def record():
         # Remote access comes and goes, and is checked by itself.
         "services": sorted(set(services.stdout.decode().split()) - {"tailscale"}),
     }
-    if "last_update" in previous:
-        state["last_update"] = previous["last_update"]
+    for key in ("last_update", "last_backup"):
+        if key in previous:
+            state[key] = previous[key]
     write_state(state)
     return 0
 

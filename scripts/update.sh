@@ -23,14 +23,19 @@ if [[ -z "${SETUP_LOCKED:-}" ]]; then
 fi
 (umask 077; touch update.log)
 if [[ "$SCHEDULED" == true ]]; then
-  # Tailscale has stopped by itself by then. This also turns sleep back on.
-  python3 scripts/remote.py expire >>update.log 2>&1 || true
-  [[ "$(env_get AUTO_UPDATE)" != off ]] || exit 0
-  python3 scripts/state.py update-due || exit 0
   if [[ -f update.log ]] && (($(stat -c %s update.log) > 1000000)); then
     mv update.log update.log.old
     (umask 077; touch update.log)
   fi
+  # Tailscale has stopped by itself by then. This also turns sleep back on.
+  python3 scripts/remote.py expire >>update.log 2>&1 || true
+  # Before an update, so that it holds settings that work. Does nothing until it is time.
+  if [[ "$(env_get BACKUP)" == on && "$(python3 scripts/configure.py busy 2>/dev/null)" != yes ]]; then
+    result="$(python3 scripts/backup.py scheduled 2>&1)" || true
+    [[ -z "$result" ]] || say "$result" >>update.log
+  fi
+  [[ "$(env_get AUTO_UPDATE)" != off ]] || exit 0
+  python3 scripts/state.py update-due || exit 0
   exec >>update.log 2>&1
   # Not started from here: it is off because someone closed it.
   docker info >/dev/null 2>&1 || { say "Docker is not running. Trying again tomorrow."; exit 0; }

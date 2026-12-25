@@ -8,6 +8,8 @@
 #   ./setup.sh --update             update the apps now; undone if that breaks them
 #   ./setup.sh --save-logins        save the logins in 1Password
 #   ./setup.sh --kobo               sync the Kobo that is plugged in with Calibre-Web
+#   ./setup.sh --backup             back up to Google Drive, now and every week (or off)
+#   ./setup.sh --restore            put the settings and books from that backup back
 #   ./setup.sh --remote on 14d      access from outside the home, for 14 days (or on, off)
 #   ./setup.sh --ignore-previous    set up even if the earlier library is missing
 set -euo pipefail
@@ -26,11 +28,13 @@ while (($#)); do
     --data-dir) [[ -n "${2:-}" ]] || die "--data-dir needs a path"; DATA_DIR_ARG="$2"; shift 2 ;;
     --status) exec python3 scripts/state.py status ;;
     --kobo) exec python3 scripts/kobo.py ;;
+    --backup) shift; exec python3 scripts/backup.py "${@:-on}" ;;
+    --restore) shift; exec python3 scripts/backup.py restore "$@" ;;
     --remote) shift; exec python3 scripts/remote.py "$@" ;;
     --save-logins) exec python3 scripts/save_logins.py ;;
     --update) shift; exec bash scripts/update.sh "$@" ;;
     --ignore-previous) IGNORE_PREVIOUS=true; shift ;;
-    -h|--help) sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,14s/^# \{0,1\}//p' "$0"; exit 0 ;;
     *) die "unknown option: $1 (see --help)" ;;
   esac
 done
@@ -155,12 +159,16 @@ write_env() {
   env_default VIEWER_USER viewer
   env_default VIEWER_PASSWORD "$(python3 -c 'import secrets; print(secrets.token_hex(5))')"
   env_default AUTO_UPDATE on
+  # Encrypts the backup in Google Drive. Without it, that cannot be opened.
+  env_default BACKUP_PASSWORD "$(random_hex)"
+  env_default BACKUP off
   # Changed by ./setup.sh --remote.
   env_default REMOTE_ACCESS off
   env_default SUBTITLE_LANGUAGES en
   # Jellyfin, Seerr and Calibre-Web are open to the home network; the admin apps are not.
   env_default MEDIA_BIND 0.0.0.0
   env_default ADMIN_BIND 127.0.0.1
+  env_default HOMEPAGE_PORT 80
   env_default TZ "$(cat /etc/timezone 2>/dev/null || readlink -f /etc/localtime | sed 's#.*/zoneinfo/##')"
   env_default PUID "$(id -u)"
   env_default PGID "$(id -g)"
@@ -200,7 +208,7 @@ make_folders() {
   fi
   # Created here because Docker would create them owned by root.
   mkdir -p "$data"/{media,torrents}/{movies,tv,music,books} "$data/media/books-bindery" \
-    "$config"/{jellyfin,jellyfin-cache,seerr,gluetun,qbittorrent,prowlarr,sonarr,radarr,lidarr,bazarr,calibre-web,bindery,books-ingest,tailscale}
+    "$config"/{jellyfin,jellyfin-cache,seerr,gluetun,qbittorrent,prowlarr,sonarr,radarr,lidarr,bazarr,calibre-web,bindery,books-ingest,tailscale,homepage}
   # The apps leave files with keys in them readable to every user.
   chmod 700 "$config"
   # Jellyfin skips an empty library folder and ignores updates about it, so the
@@ -239,6 +247,10 @@ write_env
 make_folders
 link_skill
 python3 scripts/configure.py prepare
+
+# A backup that was cut off can leave apps paused.
+docker ps -q --filter label=com.docker.compose.project=home-media-server --filter status=paused |
+  xargs -r docker unpause >/dev/null
 
 step "Starting the apps (the first run downloads several GB and can take 10 minutes)"
 vpn_apps=(qbittorrent prowlarr sonarr radarr lidarr bazarr bindery)
@@ -282,8 +294,8 @@ python3 scripts/state.py record
 
 if [[ -z "${UPDATE_RUNNING:-}" ]]; then
   schedule=on
-  # The daily check also cleans up after remote access with an end date.
-  [[ "$(env_get AUTO_UPDATE)" != off || -n "$(env_get REMOTE_UNTIL)" ]] || schedule=off
+  # The daily check also makes the backup, and cleans up after remote access.
+  [[ "$(env_get AUTO_UPDATE)" != off || "$(env_get BACKUP)" == on || -n "$(env_get REMOTE_UNTIL)" ]] || schedule=off
   python3 scripts/host.py schedule "$schedule" ||
     printf '\nNote: could not turn the weekly update schedule %s. Update by hand with ./setup.sh --update\n' "$schedule"
 fi

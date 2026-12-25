@@ -9,5 +9,7 @@ vpn.env*
 /update.log*
 /backups/
 /config/
+/tools/
+.rclone.conf*
 /data/
 __pycache__/

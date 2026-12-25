@@ -20,9 +20,11 @@ It needs Linux, or Windows with WSL 2 and [Docker Desktop](https://docs.docker.c
    - `DOWNLOADS_PASSWORD` opens all the other apps.
 
    They are separate so that a break-in to one group does not open the rest.
-2. Follow the steps in `vpn.env` to add your Proton VPN key, then run `./setup.sh` again. Until you do, only Jellyfin, Seerr and Calibre-Web run. It needs a paid Proton plan. Other providers work too.
+2. Follow the steps in `vpn.env` to add your Proton VPN key, then run `./setup.sh` again. Until you do, only Jellyfin, Seerr, Calibre-Web and the start page run. It needs a paid Proton plan. Other providers work too.
 3. Add at least one indexer in Prowlarr (Indexers > Add Indexer). Nothing can be found until you do. The other apps get it automatically.
 4. Request something in Seerr. Requests made with the viewer login wait until you approve them there as admin.
+
+On this computer, **http://localhost** is a start page with links to all apps:
 
 | App | Address | For |
 | --- | --- | --- |
@@ -78,9 +80,30 @@ To have them appear on a Kobo by themselves:
 
 Kobo's store and library loans are passed on, but only sync while the server is on and you are at home. If the computer's address changes, repeat the steps. To undo it, put back `Kobo eReader.conf.before-calibre-web`, which is next to `Kobo eReader.conf` in the hidden folder `.kobo/Kobo` on the device.
 
+## Backup
+
+```sh
+./setup.sh --backup
+```
+
+This backs up the app settings, logins and books to your Google Drive, now and then every week. Films, shows and music are not included. The backup is encrypted before it leaves this computer, and only the latest one is kept.
+
+The first time, it asks for a Google client ID, and then you sign in. Make the client ID once, for free, in the [Google Cloud console](https://console.cloud.google.com):
+
+1. Make a new project, such as "Home server backup".
+2. Search for "Google Drive API" at the top, and enable it.
+3. Under **APIs & Services > OAuth consent screen**, choose **Get started**. Enter a name and your email address, and pick **External**.
+4. Under **Branding**, enter `https://github.com/julia-zhao/home-media-server` as the home page and `https://github.com/julia-zhao/home-media-server/blob/main/docs/privacy.md` as the privacy policy, with `github.com` as an authorized domain. Google asks for these even if only you use it.
+5. Under **Audience**, choose **Publish app**. In testing mode, Google ends the sign-in after a week.
+6. Under **Clients**, make a client of the type **Desktop app**. Copy its client ID and secret.
+
+**Keep `BACKUP_PASSWORD` from `.env` somewhere else too,** together with the client ID and secret, for example with `./setup.sh --save-logins`. Without the password nobody can open the backup.
+
+To put it back, also on a new computer, run `./setup.sh --restore`, then `./setup.sh`. If the media is in another place there, add its folder: `./setup.sh --restore /mnt/e/media`. `./setup.sh --backup off` ends the weekly backup.
+
 ## Save the logins in 1Password
 
-`./setup.sh --save-logins` saves the four logins to your personal vault, and updates the admin ones if you change them later. It needs the 1Password app with "Integrate with 1Password CLI" turned on under Settings > Developer. On Windows it installs 1Password's command-line tool if that is missing. The passwords are not shown on screen.
+`./setup.sh --save-logins` saves the four logins and what the backup needs to your personal vault, and updates the admin ones if you change them later. It needs the 1Password app with "Integrate with 1Password CLI" turned on under Settings > Developer. On Windows it installs 1Password's command-line tool if that is missing. The passwords are not shown on screen.
 
 ## Updates
 
@@ -100,7 +123,8 @@ Edit `.env`, then run `./setup.sh` again.
 | `CONFIG_DIR` | App databases |
 | `SUBTITLE_LANGUAGES` | For example `en,fr`. Read on the first run only; later, change it in Bazarr. |
 | `AUTO_UPDATE` | `off` stops the weekly update |
-| `ADMIN_BIND` | `0.0.0.0` opens the admin apps to your network |
+| `ADMIN_BIND` | `0.0.0.0` opens the admin apps, and the start page, to your network |
+| `HOMEPAGE_PORT` | Port of the start page. Change it if something else uses 80. |
 
 VPN details go in `vpn.env`. Every app that searches or downloads only ever runs through the VPN: if it drops, so does their connection. No setting in an app can get around that.
 

@@ -12,6 +12,7 @@ flowchart TB
 
   subgraph pc["This computer"]
     browser(["Your browser"])
+    backup["<b>Weekly backup</b><br/>if turned on"]
 
     subgraph docker["Docker"]
       subgraph open["Open to the home network"]
@@ -30,6 +31,7 @@ flowchart TB
       end
 
       tailscale["<b>Tailscale</b><br/>off unless turned on"]
+      homepage["<b>Homepage</b><br/>links to the apps"]
     end
   end
 
@@ -42,6 +44,7 @@ flowchart TB
     peers["Torrent peers"]
     indexers["Indexers"]
     sites["Film, show and book details,<br/>subtitles, Kobo store"]
+    drive["Google Drive"]
   end
 
   browser -->|"web pages only"| zone
@@ -56,12 +59,14 @@ flowchart TB
   apps ==> tunnel
   tunnel ==>|"encrypted, the only way out"| vpn
   vpn ==> peers & indexers & sites
+  browser --> homepage
+  backup -->|"encrypted"| drive
 
   classDef user fill:#e2e8f0,stroke:#64748b,color:#0f172a
   classDef media fill:#dbeafe,stroke:#2563eb,color:#0f172a
   classDef vpn fill:#dcfce7,stroke:#16a34a,color:#0f172a
   classDef remote fill:#fef3c7,stroke:#d97706,color:#0f172a
-  class away,devices,browser,peers,indexers,sites user
+  class away,devices,browser,peers,indexers,sites,homepage,backup,drive user
   class seerr,jellyfin,books media
   class arr,bindery,others,tunnel,vpn vpn
   class tailscale remote
@@ -77,15 +82,16 @@ flowchart TB
   linkStyle 3,4 stroke:#d97706,stroke-width:2px
 ```
 
-Green is behind the VPN, blue is open to the home network, and yellow is remote access.
+Green is behind the VPN, blue is open to the home network, yellow is remote access, and grey is everything else.
 
 | Boundary | What enforces it |
 | --- | --- |
 | Home network can reach only Jellyfin, Seerr and Calibre-Web | Port bindings: `MEDIA_BIND` is `0.0.0.0`, `ADMIN_BIND` is `127.0.0.1` |
 | Devices find Jellyfin by themselves | Port 7359 (UDP) answers with `LAN_ADDRESS`, which setup looks up on each run |
-| Every app needs a login | Setup sets an admin login from `.env` in each app. TVs and phones use a separate viewer login, which can only watch, request and read. A Kobo uses a key of its own, with the rights of the viewer. |
+| Every app needs a login, except the start page | Homepage has none, so it only opens on this computer and holds no password or key. In the others, setup sets an admin login from `.env`. TVs and phones use a separate viewer login, which can only watch, request and read. A Kobo uses a key of its own, with the rights of the viewer. |
 | A break-in to an app open to the home network does not open the rest | Three admin passwords: `ADMIN_PASSWORD` for Jellyfin, Seerr and Calibre-Web, `QBITTORRENT_PASSWORD` for qBittorrent and Bindery, `DOWNLOADS_PASSWORD` for the rest of the VPN zone. Jellyfin, Seerr and Calibre-Web never get the last two, and Bindery never gets the last one. |
 | Jellyfin and Seerr reach only Sonarr and Radarr in the VPN zone | A firewall rule. Partly, see known limits |
+| The start page is apart from the other apps | It is alone in the Docker network `homepage`. Partly, see known limits |
 | Calibre-Web is apart from the other apps | It is in a Docker network of its own, `books`, which only Tailscale joins while remote access is on. It shares one folder with Bindery, for new books. Partly, see known limits |
 | Bindery, the youngest app, can do the least | It runs without any rights, cannot change its own container, and sees only the folders for books. Partly, see known limits |
 | A broken-into app stays in its container | Each container starts with few rights, cannot gain more, and cannot control Docker |
@@ -96,7 +102,7 @@ Containers reach each other by service name, such as `http://radarr:7878`. The n
 
 Jellyfin and Seerr share a Docker network with gluetun, because Seerr passes requests to Sonarr and Radarr, and those tell Jellyfin about new files. A firewall rule in `gluetun/post-rules.txt` keeps the two away from the other apps in the zone on that network.
 
-**Known limits.** With Docker Desktop, any container can open the web pages of all apps through this computer's own ports (`host.docker.internal`), whichever network it is in. Those requests look like ones from your browser, so a firewall rule cannot tell them apart. What stops a broken-into app there is that every app asks for a login, and that the VPN zone has its own passwords. This does not give any app a way around the VPN.
+**Known limits.** With Docker Desktop, any container can open the web pages of all apps through this computer's own ports (`host.docker.internal`), whichever network it is in. Those requests look like ones from your browser, so a firewall rule cannot tell them apart. What stops a broken-into app there is that every app but the start page asks for a login, and that the VPN zone has its own passwords. This does not give any app a way around the VPN.
 
 Jellyfin, Seerr and Calibre-Web can still reach other devices at home, such as the router, because Docker Desktop offers no lasting way to block that. Seerr holds the API keys of Sonarr and Radarr, which it needs to pass on requests, so a break-in to Seerr does reach those two. The connection to these three is not encrypted, which is why the admin login should stay on this computer. Through Tailscale it is encrypted.
 
@@ -155,6 +161,7 @@ flowchart LR
 | Prowlarr | Holds the list of indexers. Sonarr, Radarr, Lidarr and Bindery get their indexers from it. |
 | Bazarr | Finds subtitles for what Sonarr and Radarr have |
 | qBittorrent | Downloads |
+| Homepage | Start page with links to the apps. On Docker Desktop it also shows whether each one answers. |
 | gluetun | VPN connection and firewall for every app that searches or downloads |
 | Bindery | Finds and downloads ebooks, and passes them to Calibre-Web. Seerr cannot request books. |
 | Calibre-Web | Holds the ebook library: read books, add your own, and send them to a Kobo. This is the variant Calibre-Web Automated, which adds what Bindery puts in a folder. |
@@ -192,7 +199,7 @@ Everything that searches for media, downloads or manages downloads runs in the V
 2. **Firewall.** gluetun drops all outgoing traffic except into the tunnel, to the VPN server, and to Jellyfin and Seerr. `docker-compose.yml` fixes the settings that could loosen it, so `vpn.env` cannot.
 3. **No leftovers.** When a tunnel collapses, connections that were open could carry on over the normal network. The first rule in `gluetun/post-rules.txt` drops them.
 4. **Bound to the tunnel.** qBittorrent itself is set to use only the tunnel's interface, `tun0`.
-5. **Off by default.** Until `vpn.env` is filled in, only Jellyfin, Seerr and Calibre-Web are started.
+5. **Off by default.** Until `vpn.env` is filled in, only Jellyfin, Seerr, Calibre-Web and Homepage are started.
 6. **Tested on each setup and update.** Setup tries to get out of the VPN zone over the normal connection. If that works, it stops the apps in the zone.
 
 | If | Then |
@@ -205,6 +212,8 @@ Everything that searches for media, downloads or manages downloads runs in the V
 
 What the VPN does not cover:
 
+- The backup goes to Google Drive over the normal connection.
+- Homepage only links to the apps. Your browser loads its icons from a public site (jsDelivr).
 - Tailscale uses the normal connection while remote access is on. It carries only the three apps below.
 - Jellyfin, Seerr and Calibre-Web use the normal connection, for film, show and book details, pictures and the Kobo store. None of them searches for media or downloads it: Seerr only tells Sonarr or Radarr which title is wanted, and everything after that happens in the VPN zone. Unlike in the zone, this rests on what the three apps do, not on a block. Do not add plugins to Jellyfin that search or download.
 - It hides the home IP address from peers and sites, but it is not complete anonymity. The VPN provider knows the home address and, usually, who pays.
@@ -218,6 +227,7 @@ DATA_DIR                     mounted at /data
 ├── media/books                        Calibre library, managed by Calibre-Web
 └── media/books-bindery                Bindery's own copy of the books it found
 CONFIG_DIR/<app>                   each app's settings and database
+CONFIG_DIR/homepage                the start page: services.yaml is rewritten by setup, the rest is yours
 CONFIG_DIR/books-ingest            new books on their way from Bindery to Calibre-Web
 ```
 
@@ -238,21 +248,37 @@ CONFIG_DIR/books-ingest            new books on their way from Bindery to Calibr
 5. It checks that the VPN zone cannot use the normal connection.
 6. `configure.py connect` sets up the admin logins, the viewer login, and connections through each app's API.
 7. `state.py record` writes the setup file.
-8. `host.py schedule` turns the daily check for updates on, or off if `AUTO_UPDATE=off`.
+8. `host.py schedule` turns the daily check on, or off if neither updates, backups nor an end of remote access need it.
 
 | File (none are in git) | Holds | If lost |
 | --- | --- | --- |
 | `.env` | Settings, logins, API keys | Restore it, or start over with new app settings |
 | `vpn.env` | VPN credentials | Fill it in again |
-| `.setup-state.json` | What was installed, where and when | Run `./setup.sh` |
+| `.setup-state.json` | What was installed, where and when, and the last update and backup | Run `./setup.sh` |
+| `.rclone.conf` | Access to the backup folder in Google Drive | Sign in again with `./setup.sh --backup` |
 
-`./setup.sh --save-logins` can copy the four logins from `.env` to 1Password. It runs only when asked for, and the server never needs 1Password. The API keys and VPN key are not copied.
+`./setup.sh --save-logins` can copy the four logins and what the backup needs from `.env` to 1Password. It runs only when asked for, and the server never needs 1Password. The API keys and VPN key are not copied.
 
-Back up `.env`, `vpn.env`, `CONFIG_DIR` and `media/books`. `backups/` only holds copies from before updates, on the same drive.
+## Backup
+
+`./setup.sh --backup` makes a backup in Google Drive, and turns on a weekly one. It is off until then. `scripts/backup.py` does the work:
+
+1. It pauses the apps, so that no database is half written, packs the files and lets the apps go on. That takes seconds. gluetun is not paused, so the VPN stays up.
+2. rclone encrypts the file on this computer and uploads it under a temporary name.
+3. rclone compares what arrived with the file here. Only then does the new backup take the place of the old one, which goes to the bin of Google Drive.
+
+- **What is in it.** `.env`, `vpn.env`, `CONFIG_DIR` and `media/books`. Not films, shows and music, nor what Jellyfin makes again by itself.
+- **Encryption.** rclone's `crypt`: XSalsa20-Poly1305, with a key made from `BACKUP_PASSWORD` by scrypt. Google sees the size and time, but no names or contents. A changed or damaged file does not open.
+- **The password** is in `.env`, so that the weekly backup needs nobody. It has to be kept somewhere else too: without it, the backup is worth nothing.
+- **Access.** rclone signs in with a Google client ID of your own, as its shared one stops working during 2026. It only sees files that this client ID made, so a restore needs the same one. The Google account can make a new secret for it. Whoever gets into this computer could delete the backup.
+- **One copy.** A mistake that goes unnoticed for a week is in the backup too. The bin of Google Drive and the copies from before updates in `backups/` help for a while.
+- **Restore.** `./setup.sh --restore` downloads it, asks before it changes anything, and keeps what was there in `backups/`. On a new computer it needs the repo, the Google account, the client ID with its secret, and the password. `./setup.sh` then starts the server.
+
+`backups/` also holds copies from before updates and restores, on the same drive as the settings.
 
 ## Updates
 
-`setup.sh` makes a schedule: a Windows scheduled task in WSL, or a systemd user timer on Linux. Each day at 5:00 it runs `scripts/update.sh`, which does nothing until a week has passed since the last update.
+`setup.sh` makes a schedule: a Windows scheduled task in WSL, or a systemd user timer on Linux. Each day at 5:00 it runs `scripts/update.sh`, which does nothing until a week has passed since the last update. A backup that is due comes first, so that it holds settings that work.
 
 1. It waits a day if Docker is not running or someone is watching.
 2. It downloads the new versions while the old ones keep running, and ends here if there are none.
@@ -260,7 +286,7 @@ Back up `.env`, `vpn.env`, `CONFIG_DIR` and `media/books`. `backups/` only holds
 4. It runs `setup.sh`, which starts the new versions, tests the VPN block, and connects the apps. That is also the test of the update.
 5. If any of it fails, it puts back both the old versions and the settings. The settings matter because an update can change a database so that the old version cannot read it.
 
-The same check cleans up after remote access with an end date, so the schedule also runs then with `AUTO_UPDATE=off`.
+The same check makes the weekly backup and cleans up after remote access with an end date, so for these the schedule also runs with `AUTO_UPDATE=off`.
 
 It runs on the host because a container doing this would need control over Docker, and with that over the whole computer. Updates to this repo and to Docker itself are not included.
 

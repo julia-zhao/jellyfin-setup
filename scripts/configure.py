@@ -120,6 +120,59 @@ def retry(action, seconds=90):
 # --- before the containers start ---------------------------------------------
 
 
+# Name, port, purpose, icon. The first three are open to the home network.
+APPS = (
+    ("Jellyfin", 8096, "watch", "jellyfin.svg"),
+    ("Seerr", 5055, "request movies and shows", "jellyseerr.svg"),
+    ("Calibre-Web", 8083, "ebooks", "calibre-web.svg"),
+    ("Prowlarr", 9696, "add your indexers here", "prowlarr.svg"),
+    ("Sonarr", 8989, "shows", "sonarr.svg"),
+    ("Radarr", 7878, "movies", "radarr.svg"),
+    ("Lidarr", 8686, "music", "lidarr.svg"),
+    ("Bazarr", 6767, "subtitles", "bazarr.svg"),
+    ("Bindery", 8787, "find ebooks", "mdi-book-search"),
+    ("qBittorrent", 8080, "downloads", "qbittorrent.svg"),
+)
+
+
+def apps_on_page():
+    return APPS if TORRENTS else APPS[:3]
+
+
+def prepare_homepage():
+    folder = CONFIG / "homepage"
+    folder.mkdir(parents=True, exist_ok=True)
+
+    def card(name, port, purpose, icon):
+        entry = {"href": f"http://localhost:{port}", "description": purpose, "icon": icon}
+        if host.is_wsl():
+            # Docker Desktop lets a container ask through the computer's own ports.
+            # These four only answer without a login at /ping.
+            path = "/ping" if port in (9696, 8989, 7878, 8686) else ""
+            entry["siteMonitor"] = f"http://host.docker.internal:{port}{path}"
+        return {name: entry}
+
+    cards = [card(*app) for app in apps_on_page()]
+    groups = [{"Watch and read": cards[:3]}] + ([{"Manage": cards[3:]}] if cards[3:] else [])
+    # JSON is also valid YAML.
+    (folder / "services.yaml").write_text(
+        "# Written by setup.sh each time. Put links of your own in bookmarks.yaml.\n"
+        + json.dumps(groups, indent=2) + "\n"
+    )  # fmt: skip
+    # The rest is only a start, and changes to it stay.
+    for name, text in {
+        "settings.yaml": "title: Home media server\nheaderStyle: clean\nstatusStyle: dot\n"
+        "hideVersion: true\ndisableUpdateCheck: true\n"
+        "layout:\n  Watch and read:\n    style: row\n    columns: 3\n"
+        "  Manage:\n    style: row\n    columns: 4\n",
+        "widgets.yaml": "- datetime:\n    format:\n      dateStyle: full\n      timeStyle: short\n",
+        "bookmarks.yaml": "# https://gethomepage.dev/configs/bookmarks/\n",
+        "docker.yaml": "", "kubernetes.yaml": "", "proxmox.yaml": "", "custom.css": "", "custom.js": "",
+    }.items():  # fmt: skip
+        if not (folder / name).exists():
+            (folder / name).write_text(text)
+
+
 def prepare():
     # What gluetun/port.sh logs in to qBittorrent with. Rewritten in place, because
     # the container is given this exact file.
@@ -128,6 +181,7 @@ def prepare():
     login.touch(mode=0o600)
     login.write_text(urllib.parse.urlencode({"username": USER, "password": QBITTORRENT_PASSWORD}))
 
+    prepare_homepage()
     prepare_books()
 
     # qBittorrent otherwise makes up a password and only prints it in its log.
@@ -701,20 +755,10 @@ def connect():
         print("  ADMIN_USER and QBITTORRENT_PASSWORD  for qBittorrent and Bindery, on this computer")
         print("  ADMIN_USER and DOWNLOADS_PASSWORD  for all other apps, on this computer")
     print()
-    for name, port, purpose in (
-        ("Jellyfin", 8096, "watch"),
-        ("Seerr", 5055, "request movies and shows"),
-        ("Calibre-Web", 8083, "ebooks"),
-        ("Prowlarr", 9696, "add your indexers here"),
-        ("Sonarr", 8989, "shows"),
-        ("Radarr", 7878, "movies"),
-        ("Lidarr", 8686, "music"),
-        ("Bazarr", 6767, "subtitles"),
-        ("Bindery", 8787, "find ebooks"),
-        ("qBittorrent", 8080, "downloads"),
-    ):
-        if TORRENTS or name in ("Jellyfin", "Seerr", "Calibre-Web"):
-            print(f"  {name:<12} http://localhost:{port}  {purpose}")
+    page = ENV["HOMEPAGE_PORT"]
+    print(f"  Start page   http://localhost{'' if page == '80' else ':' + page}  links to all of these")
+    for name, port, purpose, _ in apps_on_page():
+        print(f"  {name:<12} http://localhost:{port}  {purpose}")
     lan = ENV["LAN_ADDRESS"]
     if ENV["MEDIA_BIND"] == "0.0.0.0" and lan != "localhost":
         print("\nOn your TV, phone and other devices at home:")

@@ -44,6 +44,7 @@ x-healthcheck: &healthcheck
 networks:
   default:
   books:
+  homepage:
 
 services:
   jellyfin:
@@ -108,6 +109,28 @@ services:
     healthcheck:
       <<: *healthcheck
       test: curl -fso /dev/null http://localhost:8083/login || exit 1
+
+  # The start page: links to the apps, and whether they answer. It has no login, so it
+  # is given no password or key, and only opens on this computer.
+  homepage:
+    <<: *common
+    image: ghcr.io/gethomepage/homepage:latest
+    user: ${PUID}:${PGID}
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: /tmp
+    ports:
+      - ${ADMIN_BIND}:${HOMEPAGE_PORT}:3000
+    networks: [homepage]
+    environment:
+      TZ: ${TZ}
+      HOMEPAGE_ALLOWED_HOSTS: localhost,127.0.0.1,localhost:${HOMEPAGE_PORT},127.0.0.1:3000
+      LOG_TARGETS: stdout
+    volumes:
+      - ${CONFIG_DIR}/homepage:/app/config:ro
+    healthcheck:
+      <<: *healthcheck
+      test: wget -qO /dev/null http://127.0.0.1:3000/api/healthcheck || exit 1
 
   # Access from outside the home, off unless ./setup.sh --remote on turns it on. It has
   # no rights and passes on only the three ports in tailscale/serve.json.

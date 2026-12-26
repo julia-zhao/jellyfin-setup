@@ -38,7 +38,7 @@ The user settled these. Follow them in every change, and ask before going agains
 - `scripts/save_logins.py`: saves the four logins and what the backup needs in 1Password, behind `./setup.sh --save-logins`. Only runs when asked for.
 - `scripts/host.py`: finds this computer's home address and things that take the server offline, such as sleep. Also makes the update schedule: a Windows scheduled task in WSL, a systemd user timer on Linux.
 - `gluetun/`: two extra firewall rules, and the script that passes Proton's port to qBittorrent.
-- `calibre-web/`: sets the logins and Kobo sync before anything in the container starts, in place of the image's well-known password. The image is Calibre-Web Automated.
+- `calibre-web/`: sets the logins and Kobo sync before anything in the container starts, in place of the image's well-known password. The image is Calibre-Web Automated. `kobo_fix.py` there passes an expired store sign-in on to the Kobo.
 - `scripts/remote.py` and `tailscale/`: remote access, behind `./setup.sh --remote on [14d]` and `off`. Also keeps Windows awake meanwhile.
 - `scripts/kobo.py`: points a plugged-in Kobo at Calibre-Web, behind `./setup.sh --kobo`.
 - `scripts/state.py`: writes and checks the setup file, `.setup-state.json`, which records when setup last succeeded, where media and app settings are, and which services belong to it. Do not edit that file by hand.
@@ -129,6 +129,7 @@ Once the VPN check passes and there is an indexer, request a movie in Seerr (htt
 - **Other devices cannot reach Jellyfin**: run `./setup.sh --status`. Then check, in order: the computer is awake, the device is on the same Wi-Fi and not a guest network, the Proton VPN app allows LAN connections, and Windows Firewall allows Docker Desktop on private networks.
 - **No connection from outside**: the computer must be on with Docker running, `--status` must show remote access as on, and the device must be signed in to the same Tailscale account with the app turned on. Slow video usually means the traffic goes through a relay: `docker compose exec tailscale tailscale --socket /tmp/tailscaled.sock status` shows this. Pick a lower quality in Jellyfin.
 - **The Kobo does not sync**: it must be on the home Wi-Fi, and the computer awake. If the home address changed, run `./setup.sh`, then `./setup.sh --kobo` with the Kobo plugged in.
+- **Borrowing with OverDrive fails on the Kobo**: tap Sync, then try again. `docker compose logs calibre-web` should not say "Failed to receive or parse response from Kobo's init endpoint" or that the fix for expired sign-ins was left out. If it still fails, sign in to OverDrive again on the Kobo.
 - **A book from Bindery does not show up in Calibre-Web**: `docker compose logs calibre-web`, and look in `books-ingest` in the settings folder. Files that could not be added go to `calibre-web/processed_books/failed`.
 - **Calibre-Web stays off**: `docker compose logs calibre-web`. It does not open without our logins.
 - **Playback stutters while transcoding**: Docker Desktop cannot use the AMD or Intel GPU for this. Prefer clients that play the file directly.

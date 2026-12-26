@@ -16,4 +16,6 @@ if ! as_user python3 /setup/prepare.py; then
   echo "Could not set the logins, so Calibre-Web stays off."
   exit 1
 fi
+# The Kobo's store is not worth keeping the library off for.
+python3 /setup/kobo_fix.py || echo "Could not add the fix for expired Kobo sign-ins."
 exec /init

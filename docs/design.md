@@ -173,6 +173,7 @@ A Kobo asks one address for its books and its store. `./setup.sh --kobo` replace
 - **From Bindery.** Bindery copies each finished ebook into `books-ingest`. Calibre-Web adds it to the library within about a minute and removes it from there.
 - **Format.** Calibre-Web turns EPUB into Kobo's own format when the Kobo first asks for a book.
 - **Store.** Calibre-Web passes on whatever it does not know, so Kobo's store and library loans go through this computer. When the server is off, the Kobo cannot sync those either.
+- **Store sign-in.** When a Kobo's sign-in has expired, the store says so with an empty answer. Calibre-Web hides that and gives the Kobo a list of its own, without OverDrive. `calibre-web/kobo_fix.py` changes this at every start, so the Kobo hears it and can renew its sign-in. If an update changes that part of Calibre-Web, the fix is left out and the log says so.
 - **Address.** The Kobo remembers `LAN_ADDRESS`. If that changes, `--kobo` has to be run again.
 - **Login.** The image comes with a well-known password. The container starts with `calibre-web/prepare.sh`, which replaces it before it starts anything else, every time. It gets our passwords only as hashes, not in a readable form. If it cannot, the website stays off.
 

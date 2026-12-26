@@ -106,6 +106,7 @@ services:
       - ${CONFIG_DIR}/books-ingest:/cwa-book-ingest
       - ./calibre-web/prepare.sh:/setup/prepare.sh:ro
       - ./calibre-web/prepare.py:/setup/prepare.py:ro
+      - ./calibre-web/kobo_fix.py:/setup/kobo_fix.py:ro
     healthcheck:
       <<: *healthcheck
       test: curl -fso /dev/null http://localhost:8083/login || exit 1
